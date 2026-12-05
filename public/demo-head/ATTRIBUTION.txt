@@ -1,0 +1,10 @@
+Infinite, 3D Head Scan by Lee Perry-Smith (Infinite Realities / Triplegangers)
+Source: https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf/LeePerrySmith
+License: Creative Commons Attribution 3.0 Unported
+https://creativecommons.org/licenses/by/3.0/
+
+Adaptations: the original GLB mesh was cropped below the neck. The cropped
+mesh, color map and tangent-space normal map were packaged into one GLB.
+The analysis thumbnails and studio reference views
+are renders of this same scan. The preview landmark markers are illustrative
+locations on the public scan. They are unrelated to uploaded photographs.
