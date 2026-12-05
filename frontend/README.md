@@ -4,9 +4,10 @@ Fotoğraf yükleme, model oluşturma, burun simülasyonu ve önce/sonra karşıl
 
 ## Kurulum
 
-Node.js 20.19+ veya 22.12+ kullanın.
+Node.js 20.19+ veya 22.12+ kullanın. Depo kökünden başlayın.
 
 ```sh
+cd frontend
 npm ci
 npm run dev
 ```
