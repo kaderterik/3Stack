@@ -19,7 +19,7 @@ export async function generateExport(kind: ExportKind, data: ComparisonData, mod
   const original = () => downloadSourceModel(data.originalModel, models.originalAsset, signal)
   const edited = async (originalFile?: Blob) => {
     if (!canExportEditedModel(data)) throw new Error('Dışa aktarılabilecek bir düzenleme uygulanmadı.')
-    if (data.editKind === 'morph') return serializeModel(models.editedAsset)
+    if (data.editKind === 'morph' || data.editKind === 'relative') return serializeModel(models.editedAsset)
     const [source, result] = await Promise.all([
       originalFile ?? original(),
       downloadSourceModel(data.editedModel, models.editedAsset, signal),

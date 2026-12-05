@@ -6,27 +6,24 @@ import rightGuide from '../assets/face-right-45.svg'
 import { Header } from '../components/layout/Header'
 import { OptionalUploads } from '../components/upload/OptionalUploads'
 import { PhotoUploadCard } from '../components/upload/PhotoUploadCard'
-import { SystemInfo } from '../components/upload/SystemInfo'
+import { SystemInfo, type FlameStatus } from '../components/upload/SystemInfo'
 import { usePatientSession } from '../context/PatientSessionContext'
 import { isReconstructionDemoEnabled } from '../mocks/reconstructionMock'
 import { photoApi, type PhotoApi } from '../services/api'
 import { flameAvailability } from '../services/flameClient'
-import type { ReconstructionEngine } from '../types/reconstruction'
 
 export function PhotoUploadPage({ api = photoApi, local = false }: { api?: PhotoApi; local?: boolean }) {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const demo = params.get('demo') === '1' && isReconstructionDemoEnabled()
-  const chooseEngine = local && !demo
-  const [engine, setEngine] = useState<ReconstructionEngine>('flame')
-  const [flame, setFlame] = useState<'checking' | 'ready' | 'missing' | 'unavailable'>('checking')
+  const useLocalReconstruction = local && !demo
+  const [flame, setFlame] = useState<FlameStatus>('checking')
   const { front, rightOblique, leftOblique, rightProfile, leftProfile, video, beginReconstruction } = usePatientSession()
-  const useFlame = chooseEngine && engine === 'flame'
-  const canCreateModel = (!useFlame || flame === 'ready')
+  const canCreateModel = (!useLocalReconstruction || flame === 'ready')
     && [front, rightOblique, leftOblique].every(({ file, validating, error }) => file && !validating && !error)
 
   useEffect(() => {
-    if (!chooseEngine) return
+    if (!useLocalReconstruction) return
     const controller = new AbortController()
     flameAvailability(controller.signal).then((status) => {
       if (!controller.signal.aborted) setFlame(status)
@@ -34,7 +31,7 @@ export function PhotoUploadPage({ api = photoApi, local = false }: { api?: Photo
       if (!controller.signal.aborted) setFlame('unavailable')
     })
     return () => controller.abort()
-  }, [chooseEngine])
+  }, [useLocalReconstruction])
 
   function handleCreateModel() {
     if (!canCreateModel || !front.file || !rightOblique.file || !leftOblique.file) return
@@ -45,7 +42,7 @@ export function PhotoUploadPage({ api = photoApi, local = false }: { api?: Photo
     beginReconstruction({
       photos: { front: front.file, rightOblique: rightOblique.file, leftOblique: leftOblique.file },
       optional: { rightProfile: rightProfile.file, leftProfile: leftProfile.file, video: video.file },
-    }, chooseEngine ? engine : undefined)
+    })
     navigate('/reconstruction')
   }
 
@@ -74,29 +71,7 @@ export function PhotoUploadPage({ api = photoApi, local = false }: { api?: Photo
 
           <aside className="side-panel flex min-w-0 flex-col">
             {(!local || demo) && <OptionalUploads rightProfile={rightProfile} leftProfile={leftProfile} video={video} />}
-            {chooseEngine && (
-              <section className="panel" aria-labelledby="model-engine-label">
-                <h2 id="model-engine-label" className="panel-title">Geometri Modeli</h2>
-                <div className="system-body">
-                  <select
-                    className="engine-select"
-                    aria-labelledby="model-engine-label"
-                    value={engine}
-                    onChange={(event) => setEngine(event.target.value === 'basic' ? 'basic' : 'flame')}
-                  >
-                    <option value="flame">FLAME 2023 Open</option>
-                    <option value="basic">Temel 360°</option>
-                  </select>
-                  {useFlame && <p role="status">
-                    {flame === 'checking' && 'FLAME servisi kontrol ediliyor…'}
-                    {flame === 'ready' && 'FLAME 2023 Open · PyTorch hazır.'}
-                    {flame === 'missing' && 'FLAME model paketi henüz kurulmamış.'}
-                    {flame === 'unavailable' && 'Yerel PyTorch FLAME servisine bağlanılamadı.'}
-                  </p>}
-                </div>
-              </section>
-            )}
-            <SystemInfo api={api} demo={demo} local={local} />
+            <SystemInfo api={api} demo={demo} flame={useLocalReconstruction ? flame : undefined} />
             <div className="model-action">
               <button
                 className="model-button"

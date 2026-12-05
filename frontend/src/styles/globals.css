@@ -455,16 +455,6 @@ button:focus-visible {
   letter-spacing: -0.12px;
 }
 
-.engine-select {
-  width: 100%;
-  padding: 8px;
-  color: inherit;
-  background: #1b2535;
-  border: 1px solid #39485c;
-  border-radius: 8px;
-  font: inherit;
-}
-
 .model-action {
   display: flex;
   flex-wrap: wrap;

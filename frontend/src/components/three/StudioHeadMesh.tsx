@@ -2,8 +2,9 @@ import { useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo } from 'react'
 import { MeshBasicMaterial, MeshStandardMaterial } from 'three'
 import { createMorphAdapter } from '../../adapters/deformationAdapter'
+import { createRelativeNoseAdapter } from '../../adapters/relativeNoseAdapter'
 import type { HeadModel } from '../../types/reconstruction'
-import type { MorphBindings, NoseParameter, NoseParameters, ViewMode } from '../../types/simulation'
+import type { MorphBindings, NoseParameter, NoseParameters, RelativeNoseLandmarks, ViewMode } from '../../types/simulation'
 import { useHeadScene } from './useHeadScene'
 
 export type StudioAppearance = {
@@ -11,6 +12,8 @@ export type StudioAppearance = {
   lighting: 'studio' | 'soft'
   values: NoseParameters
   bindings?: MorphBindings
+  relativeLandmarks?: RelativeNoseLandmarks
+  onLimit?: (factor: number) => void
   onTargets: (supported: NoseParameter[]) => void
 }
 
@@ -19,10 +22,11 @@ export function StudioHeadMesh({ model, appearance, onReady }: {
   appearance: StudioAppearance
   onReady: () => void
 }) {
-  const { mode, values, bindings, onTargets } = appearance
+  const { mode, values, bindings, relativeLandmarks, onTargets, onLimit } = appearance
   const { root, meshes, center, scale } = useHeadScene(model.url, true, model.simulation?.coordinates)
   const invalidate = useThree((state) => state.invalidate)
   const adapter = useMemo(() => createMorphAdapter(root, bindings), [root, bindings])
+  const relative = useMemo(() => relativeLandmarks ? createRelativeNoseAdapter(root, relativeLandmarks) : undefined, [root, relativeLandmarks])
   const materials = useMemo(() => ({
     original: meshes.map((mesh) => mesh.material),
     mesh: new MeshStandardMaterial({ color: '#b7bdc9', roughness: 0.85, metalness: 0 }),
@@ -30,14 +34,24 @@ export function StudioHeadMesh({ model, appearance, onReady }: {
   }), [meshes])
 
   useEffect(() => {
-    onTargets(adapter.supported)
+    onTargets(relative?.supported ?? adapter.supported)
     onReady()
-  }, [adapter, onTargets, onReady])
+  }, [adapter, relative, onTargets, onReady])
 
   useLayoutEffect(() => {
-    adapter.apply(values)
+    if (!relative) return
+    relative.mesh.geometry = relative.geometry
+    return () => {
+      relative.mesh.geometry = relative.source
+      relative.geometry.dispose()
+    }
+  }, [relative])
+
+  useLayoutEffect(() => {
+    if (relative) onLimit?.(relative.apply(values))
+    else adapter.apply(values)
     invalidate()
-  }, [adapter, values, invalidate])
+  }, [adapter, relative, values, invalidate, onLimit])
 
   useLayoutEffect(() => {
     meshes.forEach((mesh, index) => {

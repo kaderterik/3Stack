@@ -60,6 +60,7 @@ export function ComparisonCanvas({
   }, [stages])
 
   useEffect(() => () => diff?.dispose(), [diff])
+  useEffect(() => () => models.dispose(), [models])
 
   useEffect(() => {
     const canvas = gl.domElement

@@ -10,11 +10,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 import torch
 
-from .flame import FlameModel, fit
+from .flame import FitQualityError, FlameModel, QualityLimits, fit
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH = Path(os.environ.get("FLAME_MODEL_PATH", Path(__file__).with_name("models") / "flame-2023-open.npz"))
+DEFAULT_LIMITS = QualityLimits()
+QUALITY_LIMITS = QualityLimits(
+    overall=float(os.environ.get("FLAME_MAX_RMS", DEFAULT_LIMITS.overall)),
+    nose=float(os.environ.get("FLAME_MAX_NOSE_RMS", DEFAULT_LIMITS.nose)),
+    view=float(os.environ.get("FLAME_MAX_VIEW_RMS", DEFAULT_LIMITS.view)),
+    view_nose=float(os.environ.get("FLAME_MAX_VIEW_NOSE_RMS", DEFAULT_LIMITS.view_nose)),
+)
 torch.set_num_threads(max(1, int(os.environ.get("FLAME_CPU_THREADS", "2"))))
 slots = BoundedSemaphore(2)
 app = FastAPI(title="3Stack FLAME")
@@ -61,7 +68,9 @@ def fit_flame(data: FitRequest):
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "Model servisi meşgul. Biraz sonra tekrar deneyin.")
     try:
-        return fit(model, data.views)
+        return fit(model, data.views, limits=QUALITY_LIMITS)
+    except FitQualityError as error:
+        raise HTTPException(422, {"code": error.code, "message": str(error), "quality": error.quality}) from error
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     finally:

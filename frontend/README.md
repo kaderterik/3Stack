@@ -44,9 +44,17 @@ Geçerli fotoğraflar, hazır model ve kaydedilmiş karşılaştırma verisi ilg
 
 Normal yükleme ekranında aynı kişinin önden ve sağ-sol çaprazdan çekilmiş üç JPG veya PNG fotoğrafını seçin. Nötr ifadeyi koruyun ve yüzü kadraja sığdırın. Baş çapraz karelerde yaklaşık 45° dönmüş olmalı. **3D Model Oluştur** düğmesi MediaPipe Face Landmarker ile yüz noktalarını tespit eder ve bir GLB üretir. Sonuç, rekonstrüksiyon ve simülasyon ekranlarında aynı oturum boyunca görüntülenebilir.
 
-**FLAME 2023 Open** modunda FastAPI ve PyTorch üç açıdan ortak FLAME geometrisini, çekime özel ifade ve perspektif kameraları uydurur. Fotoğraflar tarayıcıda kalır. İstemci, kamera ve geometri sonuçlarını kullanarak 3072 px UV dokulu GLB üretir. Görünmeyen bölgeler FLAME geometrisi ve örneklenen cilt tonuyla tamamlanır. [FLAME kurulumu, pipeline incelemesi ve testler](../backend/README.md)
+Yerel rekonstrüksiyonda MediaPipe yüz noktalarını çıkarır. FastAPI ve PyTorch bu noktaları kullanarak üç açı için ortak **FLAME 2023 Open** geometrisini ve çekime özel ifade ve perspektif kameralarını uydurur. Fotoğraflar tarayıcıda kalır. İstemci, kamera ve geometri sonuçlarını kullanarak 3072 px UV dokulu GLB üretir. Görünmeyen bölgeler FLAME geometrisi ve örneklenen cilt tonuyla tamamlanır. Başarısız rekonstrüksiyonlar hata olarak gösterilir. [FLAME kurulumu, pipeline incelemesi ve testler](../backend/README.md)
 
-**Temel 360°** modu tarayıcıda çalışır. CC0 lisanslı MakeHuman temel ağından türetilen kapalı ense, kulak, boyun ve üst omuz geometrisini 468 noktalı yüze uydurur.
+UV dokusu için tarayıcı, aynı fotoğraf kadrajında MediaPipe Selfie Multiclass segmentasyonu çalıştırır. Kaynak renkler FLAME görünürlüğü, yüz derisi güveni, görüş açısı ve görüntü kalitesiyle ağırlıklandırılır. Örtüşen yüz noktalarından hesaplanan sınırlı renk kazançları fotoğraflar arasındaki pozlama farklarını azaltır. Yüz dışındaki bölgelerde ve yeterli fotoğraf verisi bulunmayan yerlerde güvenli yüz örneklerinden türetilmiş ten tonu kullanılır. GLB içindeki `textureCoverage`, ön ve iki çapraz fotoğrafın ağırlıklı yüzey katkılarını ve tahmini katkıyı kaydeder. Segmentasyon modeli yerel bir uygulama varlığıdır ve CPU üzerinde çalışır. [Model sürümü ve lisans bilgileri](src/assets/mediapipe/NOTICE)
+
+CC0 lisanslı MakeHuman temel ağından türetilen önceki geometri, çevrimdışı karşılaştırmalar için [basicSurface.ts](src/services/basicSurface.ts) içinde korunur.
+
+## Göreli burun simülasyonu
+
+Yerel FLAME sonucu, kişinin nötr geometrisi üzerinden altı burun düzenlemesini destekler. Kontroller −1 ile +1 arasında birimsiz görsel ayarlardır. Kalibrasyon yokken fiziksel ölçüm gösterilmez. Burun bölgesindeki vertex konumları ve normalleri tarayıcıda güncellenir. Sıfırlama nötr geometriyi geri yükler. Birleşik ayarlarda ağ sınırları aşıldığında toplam etki azaltılır.
+
+Karşılaştırma ekranından düzenlenmiş GLB, mevcut UV ve materyali kullanarak uygulanmış 3B konum ve normallerle dışa aktarılır. Parametre JSON’u göreli ayarları, uygulanan birleşim katsayısını ve fiziksel ölçek bulunmadığını kaydeder.
 
 ## Ortam değişkeni ve test görünümü
 

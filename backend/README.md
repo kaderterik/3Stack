@@ -46,6 +46,23 @@ Gerçek fotoğraflarla testte RMS, her karede MediaPipe dış göz köşeleri ar
 
 Chromium’da iki set yükleme ekranından GLB ve burun simülasyonu ekranına kadar çalıştırıldı. GLB’de 3072 × 3072 doku, çakışan UV alanı ve açık kenar olmadan 10.102 üçgen ve FLAME optimizasyon metaverileri doğrulandı. Ön, profil ve arka görünümler açıldı. Oluşturma akışı sırasında API’ye gönderilen gövdede landmark, rotasyon ve boyut bilgileri doğrulandı. Temel 360° akışı ayrıca test edildi.
 
+## Burun refinasyonu ve kabul eşikleri
+
+Ortak fitting aşamasındaki başlangıç burun ağırlığı 2,6. Ardından kameralar ve ifadeler sabitken yalnızca ortak kimlik katsayıları üzerinde burun refinasyonu çalışır. Refinasyonun ek burun ağırlığı 10. Bu değer 2,6 ile 20 arasında denenen dokuz aday içinde iki fotoğraf setinden daha zor olanın 13 noktalı burun RMS’ini en düşük değere indirdi. Yüzün diğer noktalarındaki 3B kayma cezalandırılır. Refinasyon adımı, burun hatası düşerken burun dışı RMS artışı görünüm başına 0,15 yüzde puanın ve görünümlerin ortalamasında 0,075 yüzde puanın altında kalıyorsa alınır.
+
+FLAME üçgenleriyle derinlik karşılaştırması, kendi kendine örtülen burun noktalarını eler. Kadraj dışındaki landmark’lar optimizasyona girmez. Kalan burun noktalarının toplam ağırlığı her karede eşittir. Her karede en az yedi burun noktası ve en az dört merkez hat noktası gerekir. API, toplam ve görünüm başına hata ile burun köprüsü, sırtı, ucu ve kanatları için ayrı RMS ölçüleri döndürür.
+
+| Ortam değişkeni | Varsayılan | Denetim |
+| --- | ---: | --- |
+| `FLAME_MAX_RMS` | `0.085` | Üç görünümün genel ağırlıklı RMS’i |
+| `FLAME_MAX_NOSE_RMS` | `0.060` | Üç görünümde geçerli burun noktalarının RMS’i |
+| `FLAME_MAX_VIEW_RMS` | `0.115` | Her görünümün genel ağırlıklı RMS’i |
+| `FLAME_MAX_VIEW_NOSE_RMS` | `0.085` | Her görünümün geçerli burun noktalarının RMS’i |
+
+Eşikler, göz dış köşeleri arasındaki 2B mesafeye oran olarak verilir. Bunlar iki gerçek set ve sentetik bozulmalarla sınanmış başlangıç ayarlarıdır. Kabul edilen iki sette en yüksek genel RMS %2,82, görünüm başına RMS %3,48, burun RMS %2,21 ve görünüm başına burun RMS %3,38 oldu. Sol çapraz burun noktaları bozulan bir tarayıcı testinde genel RMS %4,06 iken o çekimde burun RMS %10,33 oldu ve servis 422 döndürdü. Önceki fitter’ın %30,82 burun RMS ile kabul ettiği sentetik vaka, eski %23 genel eşik verilse bile burun denetimlerinde reddedilir.
+
+Geriye dönük karşılaştırma için `metrics.optimized` önceki ölçüm tanımlarını korur. Kabul kararı `metrics.quality` alanındaki maske uygulanmış ölçüleri kullanır. API, reddedilen isteklerde kullanıcıya gösterilecek açıklamayı ve varsa kalite ölçülerini hata yanıtında verir.
+
 ## Çıktının kapsamı
 
 Burun ve yüz benzerliği için bağımsız 3B tarama referansı bulunmadığından sayısal ölçüm fotoğraftaki nokta uyumunu gösterir. FLAME modeli, üç görüntüde görünmeyen kafa arkası ve boyun geometrisini tahmin eder. Bu bölgelerde doku, fotoğraftan elde edilen cilt tonuyla tamamlanır. Fitting, merkezlenmiş pinhole kamera kullanır. Lens distorsiyonu, kesin milimetre kalibrasyonu, saç ve bağımsız FLAME çene eklemi optimizasyonu bu kapsamın dışındadır. Klinik burun deformasyonunu etkinleştiren kalibrasyon ve morflar mevcut simülasyon servisinin sözleşmesine bağlıdır.

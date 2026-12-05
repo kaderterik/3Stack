@@ -4,7 +4,7 @@ import { useEditHistory } from '../hooks/useEditHistory'
 import { useReconstruction } from '../hooks/useReconstruction'
 import type { ReconstructionService } from '../services/reconstructionService'
 import type { ModelInput } from '../types/photo'
-import type { HeadModel, ReconstructionEngine, ReconstructionJob, ReconstructionRequest } from '../types/reconstruction'
+import type { HeadModel, ReconstructionJob, ReconstructionRequest } from '../types/reconstruction'
 import type { ComparisonData, SimulationSession } from '../types/simulation'
 
 type PatientSession = {
@@ -16,7 +16,7 @@ type PatientSession = {
   video: MediaUpload
   reconstruction: ReconstructionRequest | null
   reconstructionJob: ReconstructionJob
-  beginReconstruction: (input: ModelInput, engine?: ReconstructionEngine) => void
+  beginReconstruction: (input: ModelInput) => void
   simulation: SimulationSession | null
   beginSimulation: (originalModel: HeadModel) => void
   edits: ReturnType<typeof useEditHistory>
@@ -44,8 +44,8 @@ export function PatientSessionProvider({ children, reconstructionService }: {
   const edits = useEditHistory(simulation?.id ?? '')
   const demoEdits = useEditHistory('studio-demo')
 
-  function beginReconstruction(input: ModelInput, engine?: ReconstructionEngine) {
-    setReconstruction({ id: crypto.randomUUID(), input, engine })
+  function beginReconstruction(input: ModelInput) {
+    setReconstruction({ id: crypto.randomUUID(), input })
     setSimulation(null)
     setComparison(null)
   }

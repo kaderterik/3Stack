@@ -35,18 +35,21 @@ export default function SimulationPage({ service, onCompare }: Props) {
   const [lighting, setLighting] = useState<'studio' | 'soft'>('studio')
   const [view, setView] = useState<{ key: string; state: 'ready' | 'error' }>()
   const [morphTargets, setMorphTargets] = useState<{ key: string; targets: NoseParameter[] }>()
+  const [relativeFactor, setRelativeFactor] = useState(1)
 
   const simulation = useNoseSimulation(session, edits.values, edits.committed, service, patient.comparison)
   const { config, editedModel, version } = simulation
   const modelKey = `${session?.id}:${editedModel?.url}:${version ?? ''}`
   const viewState = view?.key === modelKey ? view.state : undefined
   const bindings = !demo && simulation.calibrated && config?.method.kind === 'morph' ? config.method.bindings : undefined
+  const relativeLandmarks = simulation.relative && config?.method.kind === 'relative' ? config.method.landmarks : undefined
   const supported = simulation.remote
     ? (Object.keys(zeroParameters) as NoseParameter[]).filter((key) => validParameterRange(config?.parameters[key]))
     : morphTargets?.key === modelKey ? morphTargets.targets.filter((key) => validParameterRange(config?.parameters[key])) : []
   const changed = !sameParameters(edits.values, zeroParameters)
   const committed = sameParameters(edits.values, edits.committed)
-  const valuesReady = !changed || (!demo && (simulation.remote ? simulation.updated : Boolean(bindings)))
+  const relativeReady = Boolean(relativeLandmarks && supported.length && relativeFactor > 0)
+  const valuesReady = !changed || (!demo && (simulation.remote ? simulation.updated : Boolean(bindings) || relativeReady))
   const canCompare = viewState === 'ready' && committed && valuesReady && !simulation.updating && !simulation.error
 
   const onState = useCallback((key: string, state: 'ready' | 'error') => setView({ key, state }), [])
@@ -67,7 +70,12 @@ export default function SimulationPage({ service, onCompare }: Props) {
     && comparison.editedModel.url === editedModel.url
     && comparison.version === version
     && sameParameters(comparison.parameters, edits.committed)
-  const note = compared ? 'Karşılaştırma verileri hazır.'
+  const relativeNote = !supported.length ? 'Bu model için göreli düzenleme desteği bulunamadı.'
+    : relativeFactor === 0 ? 'Bu birleşim ağ sınırlarını aştığı için nötr model gösteriliyor.'
+    : relativeFactor < 1 ? 'Birleşik değişikliklerin etkisi ağ sınırları içinde azaltıldı. Değerler görelidir.'
+    : 'Göreli görsel ayar (−1 ile +1). Fiziksel ölçüm için kalibrasyon gerekir.'
+  const note = simulation.relative ? relativeNote
+    : compared ? 'Karşılaştırma verileri hazır.'
     : demo ? 'Test değerleri. Modelde değişiklik uygulanmaz.'
     : !simulation.calibrated ? 'Düzenleme için ölçü kalibrasyonu bekleniyor.'
     : !supported.length ? 'Bu model için düzenleme desteği bulunamadı.'
@@ -85,7 +93,8 @@ export default function SimulationPage({ service, onCompare }: Props) {
       parameters: simulation.appliedParameters,
       requestedParameters: edits.committed,
       configuration: config,
-      editKind: changed ? (simulation.remote ? 'remote' : 'morph') : 'none',
+      relativeFactor: simulation.relative ? relativeFactor : undefined,
+      editKind: changed ? (simulation.remote ? 'remote' : simulation.relative ? 'relative' : 'morph') : 'none',
       demo,
     }
     patient.saveComparison(data)
@@ -108,7 +117,7 @@ export default function SimulationPage({ service, onCompare }: Props) {
           <PatientViewPanel session={session} onCamera={changeCamera} cameraReady={viewState === 'ready'} />
           <SimulationViewport
             model={editedModel} modelKey={modelKey} viewState={viewState} demo={demo} updating={simulation.updating}
-            appearance={{ mode, lighting, values: edits.values, bindings }}
+            appearance={{ mode, lighting, values: edits.values, bindings, relativeLandmarks, onLimit: setRelativeFactor }}
             command={camera} onState={onState} onTargets={onTargets} onMode={setMode}
             onLight={() => setLighting((current) => current === 'studio' ? 'soft' : 'studio')}
             onZoom={() => changeCamera('zoom')}

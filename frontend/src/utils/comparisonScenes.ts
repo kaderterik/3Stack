@@ -5,6 +5,7 @@ import {
 } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { createMorphAdapter } from '../adapters/deformationAdapter'
+import { createRelativeNoseAdapter } from '../adapters/relativeNoseAdapter'
 import { getHeadFrame, headOrientation } from '../components/three/headFraming'
 import type { ComparisonAlignment, ComparisonMeasurements, SurfaceDifference } from '../types/comparison'
 import type { ComparisonData } from '../types/simulation'
@@ -15,9 +16,11 @@ export const comparisonBackground = '#1c2538'
 export function prepareComparisonModels(original: Object3D, edited: Object3D, data: ComparisonData, alignment?: ComparisonAlignment) {
   const originalAsset = clone(original)
   const editedAsset = clone(edited)
+  const deformation = data.configuration ?? data.editedModel.simulation?.deformation
+  let relativeGeometry: BufferGeometry | undefined
   if (data.editKind === 'morph') {
     const changes = appliedChanges(data)
-    const method = (data.configuration ?? data.editedModel.simulation?.deformation)?.method
+    const method = deformation?.method
     const adapter = createMorphAdapter(editedAsset, method?.kind === 'morph' ? method.bindings : undefined)
     if (changes.some(({ key }) => !adapter.supported.includes(key))) {
       throw new Error('Uygulanan morph target eşlemeleri modelde bulunamadı.')
@@ -32,6 +35,17 @@ export function prepareComparisonModels(original: Object3D, edited: Object3D, da
     if (changes.length && !saved.some(({ influences, original }) => influences.some((value, index) => value !== original[index]))) {
       throw new Error('Morph ayarları model ağırlıklarını değiştirmedi.')
     }
+  } else if (data.editKind === 'relative') {
+    const relative = deformation?.method.kind === 'relative' ? createRelativeNoseAdapter(editedAsset, deformation.method.landmarks) : undefined
+    if (!relative) throw new Error('Göreli burun geometrisi oluşturulamadı.')
+    const factor = relative.apply(data.parameters)
+    if (!factor || (data.relativeFactor !== undefined && data.relativeFactor !== factor)) {
+      relative.geometry.dispose()
+      throw new Error('Göreli burun düzenlemesi karşılaştırmada doğrulanamadı.')
+    }
+    relative.mesh.geometry = relative.geometry
+    relative.mesh.userData = { ...relative.mesh.userData, relativeNoseEdit: { parameters: data.parameters, appliedWeightScale: factor } }
+    relativeGeometry = relative.geometry
   }
 
   for (const model of [originalAsset, editedAsset]) {
@@ -78,6 +92,7 @@ export function prepareComparisonModels(original: Object3D, edited: Object3D, da
     originalAsset,
     editedAsset,
     aligned,
+    dispose() { relativeGeometry?.dispose() },
     toDisplay: (point: readonly [number, number, number]) =>
       new Vector3(...point).applyQuaternion(orientation).add(frame.center).multiplyScalar(frame.scale),
   }
@@ -185,6 +200,7 @@ export function createDifferenceStage(model: Object3D, difference?: SurfaceDiffe
 }
 
 export function calibratedScale(data: ComparisonData) {
+  if (data.editKind === 'relative') return undefined
   const scale = data.originalModel.simulation?.deformation?.millimetersPerUnit ?? data.configuration?.millimetersPerUnit
   return scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : undefined
 }

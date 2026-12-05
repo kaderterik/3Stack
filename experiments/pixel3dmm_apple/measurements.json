@@ -1,0 +1,312 @@
+{
+  "input": {
+    "kind": "synthetic_random_rgb",
+    "shape": [
+      1,
+      1,
+      512,
+      512,
+      3
+    ],
+    "seed": 42,
+    "official_weights": false
+  },
+  "source_revision": "fcd1fa973c7715b02a8948dfc679dff53cf85924",
+  "hardware": {
+    "model": "Mac17,2",
+    "soc": "Apple M5",
+    "gpu_cores": 10,
+    "unified_memory_gib": 32,
+    "os": "macOS 26.6.2 arm64",
+    "metal": "Metal 4",
+    "coreml_available_devices": [
+      "Neural Engine",
+      "GPU",
+      "CPU"
+    ]
+  },
+  "pytorch": [
+    {
+      "status": "untrained_architecture_only",
+      "prediction": "uv_map",
+      "device": "cpu",
+      "python": "3.14.7",
+      "torch": "2.15.0",
+      "timm": "1.0.31",
+      "mps_cpu_fallback_env": "0",
+      "backbone": "vit_small_patch16_224.dino",
+      "parameters": 32355112,
+      "output_shape": [
+        1,
+        1,
+        2,
+        512,
+        512
+      ],
+      "first_ms": 304.55,
+      "warm_ms": [
+        276.67,
+        298.02,
+        316.7
+      ],
+      "median_warm_ms": 298.02,
+      "peak_process_rss_mib": 690.42
+    },
+    {
+      "status": "untrained_architecture_only",
+      "prediction": "normals",
+      "device": "cpu",
+      "python": "3.14.7",
+      "torch": "2.15.0",
+      "timm": "1.0.31",
+      "mps_cpu_fallback_env": "0",
+      "backbone": "vit_small_patch16_224.dino",
+      "parameters": 32356140,
+      "output_shape": [
+        1,
+        1,
+        3,
+        512,
+        512
+      ],
+      "first_ms": 302.34,
+      "warm_ms": [
+        297.43,
+        332.55,
+        296.61
+      ],
+      "median_warm_ms": 297.43,
+      "peak_process_rss_mib": 689.42
+    },
+    {
+      "status": "untrained_architecture_only",
+      "prediction": "uv_map",
+      "device": "mps",
+      "python": "3.14.7",
+      "torch": "2.15.0",
+      "timm": "1.0.31",
+      "mps_cpu_fallback_env": "0",
+      "backbone": "vit_small_patch16_224.dino",
+      "parameters": 32355112,
+      "output_shape": [
+        1,
+        1,
+        2,
+        512,
+        512
+      ],
+      "first_ms": 865.89,
+      "warm_ms": [
+        121.31,
+        120.14,
+        119.45
+      ],
+      "median_warm_ms": 120.14,
+      "peak_process_rss_mib": 636.2,
+      "mps_device": "Apple M5",
+      "mps_recommended_mib": 25559.05,
+      "mps_live_allocated_mib": 131.43,
+      "mps_driver_allocated_mib": 1210.77
+    },
+    {
+      "status": "untrained_architecture_only",
+      "prediction": "normals",
+      "device": "mps",
+      "python": "3.14.7",
+      "torch": "2.15.0",
+      "timm": "1.0.31",
+      "mps_cpu_fallback_env": "0",
+      "backbone": "vit_small_patch16_224.dino",
+      "parameters": 32356140,
+      "output_shape": [
+        1,
+        1,
+        3,
+        512,
+        512
+      ],
+      "first_ms": 224.93,
+      "warm_ms": [
+        122.27,
+        121.96,
+        120.31
+      ],
+      "median_warm_ms": 121.96,
+      "peak_process_rss_mib": 632.61,
+      "mps_device": "Apple M5",
+      "mps_recommended_mib": 25559.05,
+      "mps_live_allocated_mib": 132.43,
+      "mps_driver_allocated_mib": 1218.78
+    }
+  ],
+  "cpu_mps_parity": {
+    "uv_mae": 9.36779542826116e-10,
+    "uv_max_abs_error": 5.960464477539063e-08,
+    "normal_median_deg": 5.122641596244648e-06,
+    "normal_p95_deg": 1.243113092641579e-05,
+    "normal_max_deg": 2.816158848872874e-05
+  },
+  "onnx_runtime": {
+    "version": "1.32.0",
+    "opset": 18,
+    "single_forward": true,
+    "uv": {
+      "onnx_bytes": 129463592,
+      "sessions": [
+        {
+          "session_providers": [
+            "CPUExecutionProvider"
+          ],
+          "profile_node_counts": {
+            "CPUExecutionProvider": 743
+          },
+          "first_pass_ms": 212.1699579874985,
+          "mae": 2.6659838781029066e-09,
+          "max_error": 2.0489096641540527e-08
+        },
+        {
+          "session_providers": [
+            "CoreMLExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "profile_node_counts": {
+            "CoreMLExecutionProvider": 4,
+            "CPUExecutionProvider": 5
+          },
+          "first_pass_ms": 1778.9341249736026,
+          "mae": 2.59527510593216e-09,
+          "max_error": 2.2351741790771484e-08
+        }
+      ]
+    },
+    "normal": {
+      "onnx_bytes": 129467704,
+      "sessions": [
+        {
+          "session_providers": [
+            "CPUExecutionProvider"
+          ],
+          "profile_node_counts": {
+            "CPUExecutionProvider": 743
+          },
+          "first_pass_ms": 210.95595799852163,
+          "mae": 2.565174073154708e-09,
+          "max_error": 2.60770320892334e-08
+        },
+        {
+          "session_providers": [
+            "CoreMLExecutionProvider",
+            "CPUExecutionProvider"
+          ],
+          "profile_node_counts": {
+            "CoreMLExecutionProvider": 4,
+            "CPUExecutionProvider": 5
+          },
+          "first_pass_ms": 151.8954999919515,
+          "mae": 2.5811364157135586e-09,
+          "max_error": 2.2351741790771484e-08
+        }
+      ]
+    }
+  },
+  "checkpoint_probes": {
+    "uv": {
+      "response_bytes": 2040,
+      "html_title": "Google Drive - Quota exceeded",
+      "zip_archive": false
+    },
+    "normals": {
+      "response_bytes": 2040,
+      "html_title": "Google Drive - Quota exceeded",
+      "zip_archive": false
+    }
+  },
+  "nasal_canonical_coverage": {
+    "vertices": 5023,
+    "triangles": 9976,
+    "faces_exact": true,
+    "uv_shape": [
+      5023,
+      2
+    ],
+    "face_corner_match": 0.9905105586741513,
+    "valid_total": 2473,
+    "nose_vertices": 434,
+    "nose_valid_total": 338,
+    "regions": {
+      "alae": {
+        "count": 230,
+        "in_valid_table": 147
+      },
+      "bridge": {
+        "count": 46,
+        "in_valid_table": 46
+      },
+      "dorsum": {
+        "count": 50,
+        "in_valid_table": 46
+      },
+      "tip": {
+        "count": 108,
+        "in_valid_table": 99
+      }
+    }
+  },
+  "native_coreml": {
+    "coremltools": "8.3.0",
+    "conversion_python": "3.9.6",
+    "conversion_torch": "2.7.0",
+    "single_forward": true,
+    "precision": "float32",
+    "heads": {
+      "uv_map": {
+        "available_devices": [
+          "Neural Engine",
+          "GPU",
+          "CPU"
+        ],
+        "configured_compute_units": "all",
+        "first_pass_ms": 97.966667,
+        "mae": 2.5426984961995913e-09,
+        "max_error": 2.2351741790771484e-08,
+        "median_warm_ms": 51.247,
+        "output_shape": [
+          1,
+          1,
+          2,
+          512,
+          512
+        ],
+        "warm_ms": [
+          51.582666,
+          51.247,
+          50.957958
+        ]
+      },
+      "normals": {
+        "available_devices": [
+          "Neural Engine",
+          "GPU",
+          "CPU"
+        ],
+        "configured_compute_units": "all",
+        "first_pass_ms": 98.171083,
+        "mae": 2.510658347887329e-09,
+        "max_error": 1.862645149230957e-08,
+        "median_warm_ms": 51.552292,
+        "output_shape": [
+          1,
+          1,
+          3,
+          512,
+          512
+        ],
+        "warm_ms": [
+          51.767625,
+          51.552292,
+          51.367708
+        ]
+      }
+    }
+  }
+}

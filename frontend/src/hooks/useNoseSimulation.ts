@@ -33,6 +33,7 @@ export function useNoseSimulation(
 
   const config = metadata?.deformation ?? persisted?.configuration ?? (remoteConfig?.id === id ? remoteConfig?.config : undefined)
   const calibrated = Number.isFinite(config?.millimetersPerUnit) && (config?.millimetersPerUnit ?? 0) > 0
+  const relative = !session?.demo && config?.method.kind === 'relative'
   const remote = !session?.demo && calibrated && config?.method.kind === 'remote' && Boolean(modelId && service)
   const settled = sameParameters(values, committed)
   const needsEdit = !sameParameters(committed, zeroParameters)
@@ -96,6 +97,7 @@ export function useNoseSimulation(
   return {
     config,
     calibrated,
+    relative,
     remote,
     editedModel,
     updated: Boolean(updated),

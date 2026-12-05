@@ -2,6 +2,20 @@ import type { FaceLandmark } from '../types/reconstruction'
 import type { FacePhoto } from './facePhoto'
 
 const api = '/api/reconstruction/flame'
+type FitQuality = {
+  rms: number
+  perView: number[]
+  faceRms: number
+  facePerView: number[]
+  noseRms: number
+  nosePerView: number[]
+  noseRegions: { bridge: number; dorsum: number; tip: number; alae: number }
+  noseSourceIndices: number[]
+  noseVisibility: boolean[][]
+  limits: { overall: number; nose: number; view: number; view_nose: number }
+  noseWeight: number
+}
+
 export type FlameFit = {
   positions: FaceLandmark[]
   triangles: number[]
@@ -15,6 +29,7 @@ export type FlameFit = {
     initial: { normalizedRms: number; noseRms: number; perView: number[] }
     cameraOnly: { normalizedRms: number; noseRms: number; perView: number[] }
     optimized: { normalizedRms: number; noseRms: number; perView: number[] }
+    quality: FitQuality
     shapeL2: number
     expressionL2: number[]
     focal: number[]
@@ -34,6 +49,25 @@ function triples(value: unknown, expected: number): value is FaceLandmark[] {
     && value.every((row) => Array.isArray(row) && row.length === 3 && row.every(Number.isFinite))
 }
 
+function responseError(detail: unknown) {
+  if (typeof detail === 'string') return detail
+  if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') {
+    return detail.message
+  }
+  return 'FLAME fotoğraf verileri geçersiz. Ön ve iki çapraz fotoğrafı yeniden yükleyin.'
+}
+
+function qualityAccepted(quality: FitQuality | undefined, views: number) {
+  if (!quality?.limits) return false
+  const belowLimit = (value: number, limit: number) =>
+    Number.isFinite(value) && value >= 0 && Number.isFinite(limit) && limit > 0 && limit < 1 && value <= limit
+  const acceptedViews = (values: number[], limit: number) => Array.isArray(values)
+    && values.length === views && values.every((value) => belowLimit(value, limit))
+  const { limits } = quality
+  return belowLimit(quality.rms, limits.overall) && belowLimit(quality.noseRms, limits.nose)
+    && acceptedViews(quality.perView, limits.view) && acceptedViews(quality.nosePerView, limits.view_nose)
+}
+
 export async function fitFlameOnBackend(photos: readonly FacePhoto[], signal: AbortSignal) {
   const views = photos.map(({ points, rotation, canvas }) => ({
     width: canvas.width,
@@ -48,7 +82,10 @@ export async function fitFlameOnBackend(photos: readonly FacePhoto[], signal: Ab
     throw new Error('PyTorch FLAME servisine bağlanılamadı.')
   }
   const fit = await response.json() as FlameFit & { detail?: unknown }
-  if (!response.ok) throw new Error(typeof fit.detail === 'string' ? fit.detail : 'FLAME fotoğraf verileri geçersiz.')
+  if (!response.ok) throw new Error(responseError(fit.detail))
+  if (!qualityAccepted(fit.metrics?.quality, views.length)) {
+    throw new Error('FLAME burun ve görünüm kalite kontrolü doğrulanamadı. Yerel FLAME servisini kontrol edin.')
+  }
   if (!triples(fit.positions, 5023) || !triples(fit.landmarks, 118)
     || !Array.isArray(fit.triangles) || fit.triangles.length !== 9976 * 3
     || fit.triangles.some((index) => !Number.isInteger(index) || index < 0 || index >= 5023)

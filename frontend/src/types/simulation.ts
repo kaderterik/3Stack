@@ -19,10 +19,13 @@ export type MorphBinding = {
 
 export type MorphBindings = Partial<Record<NoseParameter, readonly MorphBinding[]>>
 
+export type RelativeNoseLandmarks = Record<'bridge' | 'dorsum' | 'tip' | 'base' | 'leftAla' | 'rightAla', FaceLandmark>
+
 export type DeformationConfig = {
   millimetersPerUnit?: number
   parameters: ParameterRanges
   method: { kind: 'morph'; bindings: MorphBindings } | { kind: 'remote' }
+    | { kind: 'relative'; landmarks: RelativeNoseLandmarks }
 }
 
 export type ModelSimulationMetadata = {
@@ -47,9 +50,10 @@ export type ComparisonData = ModelEdits & {
   sessionId: string
   patientSessionId?: string
   patientId: string
-  editKind: 'none' | 'morph' | 'remote'
+  editKind: 'none' | 'morph' | 'remote' | 'relative'
   requestedParameters?: NoseParameters
   configuration?: DeformationConfig
+  relativeFactor?: number
   version?: string
   demo?: boolean
 }

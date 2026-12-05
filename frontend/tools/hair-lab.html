@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Saç rekonstrüksiyonu deneyi</title>
+  <style>
+    :root{color-scheme:dark;font:16px/1.5 system-ui;color:#e5eaf3;background:#111827}
+    main{width:min(100% - 2rem,62rem);margin:2rem auto}
+    form,.controls{display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:end}
+    label{display:grid;gap:.25rem} input,button,select{font:inherit}
+    button,select{color:inherit;background:#243343;border:1px solid #43556e;border-radius:.45rem;padding:.4rem .7rem}
+    button:disabled{opacity:.5} canvas{display:block;margin:1rem 0;width:min(100%,560px);background:#192131;border-radius:.65rem}
+    [hidden]{display:none!important}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Saç rekonstrüksiyonu deneyi</h1>
+    <p>Önden ve iki çapraz açıdan üç fotoğraf seçin. Görünmeyen saç hacmi tahmin edilir.</p>
+    <form>
+      <label>Ön <input type="file" accept="image/jpeg,image/png" required></label>
+      <label>Sağ çapraz <input type="file" accept="image/jpeg,image/png" required></label>
+      <label>Sol çapraz <input type="file" accept="image/jpeg,image/png" required></label>
+      <button type="submit">Deneysel avatar oluştur</button>
+    </form>
+    <p role="status" id="status"></p>
+    <div class="controls" hidden id="controls">
+      <label>Görünüm
+        <select id="view"><option value="front">Ön</option><option value="right">Sağ</option><option value="left">Sol</option><option value="back">Arka</option></select>
+      </label>
+      <label><span>Saçı göster</span><input type="checkbox" id="hair" checked></label>
+      <button type="button" id="export">Avatar GLB indir</button>
+    </div>
+    <canvas id="preview" aria-label="Deneysel avatar önizlemesi" hidden></canvas>
+  </main>
+  <script type="module">
+    import {buildHairAvatar,createAvatarPreview,exportHairAvatar} from '../src/services/hair/avatarLab.ts'
+    const form=document.querySelector('form'), status=document.querySelector('#status')
+    const canvas=document.querySelector('#preview'), controls=document.querySelector('#controls')
+    const checkbox=document.querySelector('#hair'), select=document.querySelector('#view')
+    const exportButton=document.querySelector('#export')
+    let result, preview
+    const render=()=>preview?.render(select.value,checkbox.checked)
+    checkbox.addEventListener('change',render)
+    select.addEventListener('change',render)
+    form.addEventListener('submit',async(event)=>{
+      event.preventDefault()
+      const button=form.querySelector('button')
+      button.disabled=true
+      const files=[...form.querySelectorAll('input')].map(input=>input.files[0])
+      status.textContent='Yerel segmentasyon ve 3D saç hacmi hesaplanıyor…'
+      try{
+        const next=await buildHairAvatar(files,new AbortController().signal)
+        // Use a fresh canvas after disposing the previous WebGL context.
+        preview?.dispose()
+        result?.dispose()
+        const output=canvas.cloneNode()
+        document.querySelector('#preview').replaceWith(output)
+        result=next
+        preview=createAvatarPreview(result.scene,output)
+        output.hidden=false
+        controls.hidden=false
+        render()
+        const iou=new Intl.NumberFormat('tr',{style:'percent',maximumFractionDigits:1}).format(result.metrics.meanSilhouetteIou)
+        status.textContent=result.metrics.passedReviewGate
+          ? 'Deneysel avatar hazır. Ortalama görünür silüet uyumu '+iou+'.'
+          : 'Deneysel avatar hazır. Ortalama görünür silüet uyumu '+iou+'. Sonuç inceleme eşiğini geçmedi.'
+      }catch(error){
+        status.textContent=error instanceof Error?error.message:'Deney tamamlanamadı.'
+      }finally{button.disabled=false}
+    })
+    exportButton.addEventListener('click',async()=>{
+      if(!result)return
+      exportButton.disabled=true
+      try{
+        const file=await exportHairAvatar(result.scene)
+        const url=URL.createObjectURL(file)
+        Object.assign(document.createElement('a'),{href:url,download:'deneysel-sac-avatari.glb'}).click()
+        setTimeout(()=>URL.revokeObjectURL(url),1500)
+      }catch(error){
+        status.textContent=error instanceof Error?error.message:'GLB oluşturulamadı.'
+      }finally{exportButton.disabled=false}
+    })
+  </script>
+</body>
+</html>

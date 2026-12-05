@@ -6,7 +6,7 @@ const lips = [61, 40, 37, 0, 267, 270, 291, 321, 314, 17, 84, 91]
 const brows = [[70, 63, 105, 66, 107], [336, 296, 334, 293, 300]]
 const eyeRanges = [[3931, 4477], [4477, 5023]] as const
 
-function photoPalette(photo: FacePhoto) {
+function photoPalette(photo: FacePhoto, skinTone?: readonly number[]) {
   const { canvas, points } = photo
   const { width, height } = canvas
   const context = canvas.getContext('2d')!
@@ -24,8 +24,10 @@ function photoPalette(photo: FacePhoto) {
     const [r, g, b] = channels.map((values) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)])
     return new Color().setRGB(r, g, b, SRGBColorSpace)
   }
-  const skin = sample([108, 337, 50, 280, 205, 425])
-  const lip = sample([0, 17]).lerp(skin, 0.21)
+  const skin = skinTone
+    ? new Color().setRGB(skinTone[0] / 255, skinTone[1] / 255, skinTone[2] / 255, SRGBColorSpace)
+    : sample([108, 337, 50, 280, 205, 425])
+  const lip = skinTone ? skin : sample([0, 17]).lerp(skin, 0.21)
   const iris = photo.irisCenters
     ? sampleIris(photo, photo.irisCenters).lerp(new Color('#4d3829'), 0.28)
     : new Color('#514031')
@@ -71,7 +73,7 @@ function lipAmount(point: Vector3, outline: FaceLandmark[], width: number) {
 
 export function colorHead(
   geometry: BufferGeometry, landmarks: readonly FaceLandmark[], indices: ArrayLike<number>, photo: FacePhoto, hasFlameEyes: boolean,
-  mouthRange?: readonly [number, number],
+  mouthRange?: readonly [number, number], skinTone?: readonly number[],
 ) {
   const points = new Map(Array.from(indices, (id, i) => [id, landmarks[i]]))
   const select = (ids: number[]) => ids.map((id) => points.get(id)).filter((point): point is FaceLandmark => Boolean(point))
@@ -79,7 +81,7 @@ export function colorHead(
   const center = points.get(0)
   const mouthWidth = Math.abs((points.get(291)?.[0] ?? 0) - (points.get(61)?.[0] ?? 0))
   const browLines = hasFlameEyes ? [] : brows.map(select)
-  const { skin, lip, iris } = photoPalette(photo)
+  const { skin, lip, iris } = photoPalette(photo, skinTone)
   const browColor = skin.clone().multiplyScalar(0.66)
   const sclera = new Color('#dad4c9')
   const pupil = new Color('#211917')

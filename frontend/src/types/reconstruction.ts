@@ -21,7 +21,6 @@ export type HeadModel = {
 export type ReconstructionJob = {
   status: ReconstructionStatus
   method?: 'local'
-  engine?: ReconstructionEngine
   jobId?: string
   progress?: number
   activeStage?: ReconstructionStage
@@ -42,7 +41,6 @@ export type ReconstructionJob = {
 export type ReconstructionRequest = {
   id: string
   input: ModelInput
-  engine?: ReconstructionEngine
 }
 
 export type ServerReconstructionJob = ReconstructionJob & { jobId: string }
