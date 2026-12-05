@@ -2,32 +2,32 @@ import { ArrowRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { Header } from '../components/layout/Header'
-import { AnalysisPanel } from '../components/reconstruction/AnalysisPanel'
 import { LivePreview } from '../components/reconstruction/LivePreview'
 import { usePatientSession } from '../context/PatientSessionContext'
-import { useReconstruction } from '../hooks/useReconstruction'
 import { isReconstructionDemoEnabled, reconstructionDemo } from '../mocks/reconstructionMock'
-import type { ReconstructionService } from '../services/reconstructionService'
 import type { HeadModel } from '../types/reconstruction'
 import '../styles/reconstruction.css'
 
 type Props = {
-  service?: ReconstructionService
   onContinue?: (model: HeadModel) => void
 }
 
-export default function ReconstructionPage({ service, onContinue }: Props) {
+export default function ReconstructionPage({ onContinue }: Props) {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const demo = params.get('demo') === '1' && isReconstructionDemoEnabled()
-  const { reconstruction, beginSimulation } = usePatientSession()
-  const realJob = useReconstruction(demo ? null : reconstruction, service)
-  const job = demo ? reconstructionDemo : realJob
+  const { reconstruction, reconstructionJob, beginSimulation } = usePatientSession()
+  const job = demo ? reconstructionDemo : reconstructionJob
   const model = job.model ?? job.intermediateModel
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null)
   const ready = job.status === 'completed' && job.model?.url === loadedUrl
   const inProgress = job.status === 'processing' || job.status === 'queued'
   const canOpen = demo || Boolean(reconstruction)
+  const completedMessage = job.model?.engine === 'flame'
+    ? 'FLAME kafa modeli hazır. Görünmeyen bölgeler model tarafından tahmin edildi.'
+    : job.model?.coverage === 'estimated-head'
+      ? '360° kafa ve boyun modeli hazır. Görünmeyen bölgeler yüz oranlarına göre tamamlandı.'
+      : '3D yüz modeli hazır.'
 
   useEffect(() => {
     if (!canOpen) return
@@ -49,26 +49,23 @@ export default function ReconstructionPage({ service, onContinue }: Props) {
             <a className="rec-demo-label" href={`${import.meta.env.BASE_URL}demo-head/ATTRIBUTION.txt`} target="_blank" rel="noreferrer" title="Demo taraması ve lisansı">Demo</a>
           )}
         </div>
-        <p className="page-description">
-          {inProgress ? 'Yapay zekâ 3D yüz modelleme işlemi devam ediyor...' : job.status === 'completed' ? '3D yüz modelleme işlemi tamamlandı.' : job.error ?? 'Yapay zekâ 3D yüz modelleme servisi bağlantı bekliyor.'}
+        <p className="page-description" role={job.status === 'failed' ? 'alert' : undefined}>
+          {inProgress && '3D model oluşturuluyor…'}
+          {job.status === 'completed' && completedMessage}
+          {!inProgress && job.status !== 'completed' && (job.error ?? 'Model oluşturma işlemi bekleniyor.')}
         </p>
 
-        <div className="rec-layout">
-          <AnalysisPanel job={job} demo={demo} />
-          <div className="rec-right">
-            <LivePreview model={model} status={job.status} onModelLoaded={setLoadedUrl} />
-            <div className="rec-actions">
-              <p>Simülasyon ameliyat sonucunu garanti etmez.</p>
-              <button className="model-button rec-continue" type="button" disabled={!ready} onClick={() => {
-                if (!ready || !job.model) return
-                beginSimulation(job.model)
-                onContinue?.(job.model)
-                navigate('/simulation')
-              }}>
-                Burun Simülasyonuna Başla <ArrowRight size={19} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
+        <LivePreview model={model} status={job.status} onModelLoaded={setLoadedUrl} />
+        <div className="rec-actions">
+          <p>Simülasyon ameliyat sonucunu garanti etmez.</p>
+          <button className="model-button rec-continue" type="button" disabled={!ready} onClick={() => {
+            if (!ready || !job.model) return
+            beginSimulation(job.model)
+            onContinue?.(job.model)
+            navigate('/simulation')
+          }}>
+            Burun Simülasyonuna Başla <ArrowRight size={19} aria-hidden="true" />
+          </button>
         </div>
       </main>
     </>

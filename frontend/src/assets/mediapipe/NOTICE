@@ -1,0 +1,10 @@
+The MediaPipe Authors
+
+Canonical face model topology and UV coordinates
+https://github.com/google-ai-edge/mediapipe/blob/v0.10.32/mediapipe/modules/face_geometry/data/canonical_face_model.obj
+Apache License, Version 2.0. See LICENSE.
+
+Google MediaPipe Face Landmarker model bundle (float16, version 1)
+https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker
+https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+SHA-256 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff

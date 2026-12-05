@@ -1,4 +1,8 @@
 node_modules/
 dist/
+public/models/flame-2023-open.bin
+public/models/.flame-2023-open.bin.*.tmp
+tools/__pycache__/
+.venv-flame/
 *.local
 .DS_Store

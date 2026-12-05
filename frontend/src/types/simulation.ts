@@ -61,5 +61,5 @@ export type ModelEditJob =
   | { status: 'failed'; error?: string }
 
 export type CameraAngle = 'front' | 'rightOblique' | 'leftOblique' | 'rightProfile' | 'leftProfile' | 'underside'
-export type CameraCommand = { id: number; action: CameraAngle | 'reset' | 'zoom' }
+export type CameraCommand = { id: number; action: CameraAngle | 'rear' | 'reset' | 'zoom' }
 export type ViewMode = 'textured' | 'mesh' | 'wireframe'

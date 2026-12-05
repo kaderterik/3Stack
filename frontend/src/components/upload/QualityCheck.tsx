@@ -15,12 +15,17 @@ const failureLabels: Record<QualityCriterion, string> = {
   blurAndLight: 'Bulanıklık veya ışık sorunu',
 }
 
-export function QualityCheck({ report, analyzing }: { report?: QualityReport; analyzing: boolean }) {
+const localChecks = [
+  ...checks.slice(0, 2),
+  { id: 'resolutionAndLight', label: 'Yüz boyutu kontrolü', shortLabel: 'Yüz boyutu', success: 'Yüz Boyutu Yeterli' } as const,
+]
+
+export function QualityCheck({ report, analyzing, local }: { report?: QualityReport; analyzing: boolean; local?: boolean }) {
   return (
     <section className="quality" aria-label="Canlı Kalite Kontrol" aria-live="polite">
       <h4>Canlı Kalite Kontrol</h4>
       <ul className="quality-list">
-        {checks.map(({ id, label, shortLabel, success }) => {
+        {(local ? localChecks : checks).map(({ id, label, shortLabel, success }) => {
           const result = report?.[id]
           const status = analyzing ? 'analyzing' : result?.status ?? 'waiting'
           const Icon = { success: Check, failure: ExclamationMark, waiting: Circle, analyzing: Clock3 }[status]

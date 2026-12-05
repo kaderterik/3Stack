@@ -19,13 +19,15 @@ export function useReconstruction(request: ReconstructionRequest | null, service
     async function refresh(jobId?: string) {
       if (signal.aborted || !service || !request) return
       try {
-        const job = jobId ? await service.getJob(jobId, signal) : await service.createJob(request, signal)
+        const job = jobId ? await service.getJob(jobId, signal) : await service.createJob(request, signal, (progress) => {
+          if (!signal.aborted) setSnapshot({ requestId: request.id, job: progress })
+        })
         if (signal.aborted) return
         setSnapshot({ requestId: request.id, job })
         if (job.status === 'queued' || job.status === 'processing') {
           timer = setTimeout(() => void refresh(job.jobId), pollInterval)
         }
-      } catch {
+      } catch (error) {
         if (signal.aborted) return
         setSnapshot((previous) => ({
           requestId: request.id,
@@ -33,7 +35,7 @@ export function useReconstruction(request: ReconstructionRequest | null, service
             ...(previous?.requestId === request.id ? previous.job : queuedJob),
             status: 'failed',
             serviceStatus: 'unavailable',
-            error: 'Model oluşturma servisine ulaşılamadı.',
+            error: error instanceof Error ? error.message : 'Model oluşturma işlemi tamamlanamadı.',
           },
         }))
       }

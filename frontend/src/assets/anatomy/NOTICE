@@ -1,0 +1,8 @@
+Head, ears, neck and upper shoulders derived from the MakeHuman v1.3.0 base mesh.
+Source: https://github.com/makehumancommunity/makehuman/blob/v1.3.0/makehuman/data/3dobjs/base.obj
+Asset license: CC0 1.0 Universal.
+https://github.com/makehumancommunity/makehuman/blob/v1.3.0/LICENSE.ASSETS.md
+
+The original body mesh was cropped to a bust with a frontal opening for
+the reconstructed face. The base opening was
+closed, the mesh was subdivided once, and its positions were normalized.

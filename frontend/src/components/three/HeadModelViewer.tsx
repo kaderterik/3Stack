@@ -52,7 +52,9 @@ function ContextMonitor({ onError }: { onError: () => void }) {
 function HeadMesh({ model, onReady }: Pick<ViewerProps, 'model' | 'onReady'>) {
   const { root, center, scale, meshes } = useHeadScene(model.url)
   const invalidate = useThree((state) => state.invalidate)
+  const showWire = !model.engine
   useEffect(() => {
+    if (!showWire) return
     const wireMaterial = new MeshBasicMaterial({
       color: '#21d8b1', wireframe: true, transparent: true, opacity: 0.068,
       depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
@@ -68,7 +70,7 @@ function HeadMesh({ model, onReady }: Pick<ViewerProps, 'model' | 'onReady'>) {
       wires.forEach((wire) => wire.removeFromParent())
       wireMaterial.dispose()
     }
-  }, [meshes, invalidate])
+  }, [meshes, invalidate, showWire])
 
   useEffect(() => {
     onReady()
@@ -78,7 +80,7 @@ function HeadMesh({ model, onReady }: Pick<ViewerProps, 'model' | 'onReady'>) {
     <group scale={scale}>
       <group position={center}>
         <primitive object={root} dispose={null} />
-        <FaceLandmarks points={model.landmarks ?? emptyLandmarks} />
+        {showWire && <FaceLandmarks points={model.landmarks ?? emptyLandmarks} />}
       </group>
     </group>
   )
@@ -144,6 +146,7 @@ export default function HeadModelViewer({ model, onReady, onError, studio }: Vie
           <hemisphereLight args={['#e3edff', '#66534d', studio?.lighting === 'soft' ? 1.95 : 1.32]} />
           <directionalLight color="#ffede3" intensity={studio?.lighting === 'soft' ? 0.85 : 2.05} position={[-3.5, 5, 5]} />
           <directionalLight color={studio ? '#e3e9ff' : '#43eac5'} intensity={studio?.lighting === 'soft' ? 0.2 : 0.52} position={[3, 1, -4]} />
+          {model.coverage === 'estimated-head' && <directionalLight color="#fff4ea" intensity={0.72} position={[-1, 3, -5]} />}
           <Suspense fallback={null}>
             {studio ? (
               <group position={[0, 0.12, 0]}>

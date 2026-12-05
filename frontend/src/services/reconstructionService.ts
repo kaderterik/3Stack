@@ -1,7 +1,11 @@
-import type { ReconstructionRequest, ServerReconstructionJob } from '../types/reconstruction'
+import type { ReconstructionJob, ReconstructionRequest, ServerReconstructionJob } from '../types/reconstruction'
 
 export interface ReconstructionService {
-  createJob(request: ReconstructionRequest, signal: AbortSignal): Promise<ServerReconstructionJob>
+  createJob(
+    request: ReconstructionRequest,
+    signal: AbortSignal,
+    onProgress?: (job: ReconstructionJob) => void,
+  ): Promise<ServerReconstructionJob>
   getJob(jobId: string, signal: AbortSignal): Promise<ServerReconstructionJob>
 }
 

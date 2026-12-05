@@ -40,6 +40,14 @@ React, TypeScript, Vite, Tailwind CSS, React Router, Lucide, Three.js, React Thr
 
 Geçerli fotoğraflar, hazır model ve kaydedilmiş karşılaştırma verisi ilgili geçişleri açar. Önceki adımlara üst çubuktan, karşılaştırmadan stüdyoya **Düzenlemeye Dön** düğmesinden gidilebilir. Bu geçişte düzenleme geçmişi ve hazır düzenlenmiş model korunur.
 
+## Fotoğraftan yerel 3D yüz modeli
+
+Normal yükleme ekranında aynı kişinin önden ve sağ-sol çaprazdan çekilmiş üç JPG veya PNG fotoğrafını seçin. Nötr ifadeyi koruyun ve yüzü kadraja sığdırın. Baş çapraz karelerde yaklaşık 45° dönmüş olmalı. **3D Model Oluştur** düğmesi MediaPipe Face Landmarker ile yüz noktalarını tespit eder ve bir GLB üretir. Sonuç, rekonstrüksiyon ve simülasyon ekranlarında aynı oturum boyunca görüntülenebilir.
+
+**FLAME 2023 Open** modunda FastAPI ve PyTorch üç açıdan ortak FLAME geometrisini, çekime özel ifade ve perspektif kameraları uydurur. Fotoğraflar tarayıcıda kalır. İstemci, kamera ve geometri sonuçlarını kullanarak 3072 px UV dokulu GLB üretir. Görünmeyen bölgeler FLAME geometrisi ve örneklenen cilt tonuyla tamamlanır. [FLAME kurulumu, pipeline incelemesi ve testler](../backend/README.md)
+
+**Temel 360°** modu tarayıcıda çalışır. CC0 lisanslı MakeHuman temel ağından türetilen kapalı ense, kulak, boyun ve üst omuz geometrisini 468 noktalı yüze uydurur.
+
 ## Ortam değişkeni ve test görünümü
 
 `VITE_RECONSTRUCTION_DEMO` için örnek ayar `.env.example` dosyasındadır. Vite geliştirme modunda değişken verilmediğinde test görünümü kullanılabilir. Üretim görünümünde test erişimini açmak için derlemeden önce `VITE_RECONSTRUCTION_DEMO=true` ayarlayın. `false` iki ortamda da erişimi kapatır. Bir rotayı `?demo=1` ile açarak örnek ekranı görebilirsiniz.
@@ -48,7 +56,7 @@ Test görünümünde Lee Perry-Smith’in CC BY 3.0 lisanslı 3D kafa taraması 
 
 ## FastAPI entegrasyonu
 
-Uygulama girişindeki `App` bileşeni `reconstructionService`, `simulationService` ve `comparisonService` adaptörlerini kabul eder. URL oluşturucuları ve yanıt dönüştürücüleri `src/services` altındaki fabrika işlevlerine verin. Backend sözleşmesi adaptör içinde tanımlanır.
+Uygulama girişindeki `App` bileşeni `reconstructionService`, `simulationService` ve `comparisonService` adaptörlerini kabul eder. `reconstructionService` verildiğinde fotoğraf ve isteğe bağlı profil/video girdileri bu adaptöre teslim edilir. URL oluşturucuları ve yanıt dönüştürücüleri `src/services` altındaki fabrika işlevlerine verin. Backend sözleşmesi adaptör içinde tanımlanır.
 
 - **Rekonstrüksiyon** istek göndermeyi, iş durumunu sorgulamayı ve hazır glTF/GLB modelini içerir. Hazır modelin `simulation` alanına kimlik, koordinat sistemi ve mevcut kalibrasyonu ekleyin.
 - **Simülasyon** başlangıç ayarlarını, tamamlanan işlemin parametrelerini ve ayrı bir sürümlü GLB/glTF URL'sini taşıyabilir. Morph hedefleri için parametre ve ağırlık farkı örnekleri verilir. Sıfır parametre, sıfır ağırlık farkına eşlenir.
@@ -61,4 +69,4 @@ Uygulama girişindeki `App` bileşeni `reconstructionService`, `simulationServic
 - Tek kamerayla yan yana, perde ve saydam karşılaştırma. Doğrulanmış veriler geldiğinde işaretli fark haritası ve ölçüm çizgileri.
 - Orijinal ve uygulanmış düzenleme için GLB, parametreler için JSON, 12 gerçek render içeren PNG ve A3 PDF pafta, beş dosyalı ZIP. Pafta ayrı bir WebGL sahnesinde çizilir ve ekrandaki kamera yerinde kalır.
 
-Varsayılan projede FastAPI servisleri bağlı değildir. Hasta modelinin üretimi, klinik ölçü kalibrasyonu, doğrulanmış hizalama ve anatomik deformasyon backend verisine bağlıdır. Düzenlenmiş GLB ve tam ZIP, uygulanmış bir düzenleme olduğunda açılır. 3D görüntüleme ve pafta WebGL 2 gerektirir. GLB/glTF kaynaklarının tarayıcıdan erişilebilir olması ve gerekiyorsa model sunucusunun CORS izni vermesi gerekir.
+Klinik ölçü kalibrasyonu, doğrulanmış hizalama ve anatomik deformasyon backend verisine bağlıdır. Düzenlenmiş GLB ve tam ZIP, uygulanmış bir düzenleme olduğunda açılır. 3D görüntüleme ve pafta WebGL 2 gerektirir. Uzak GLB/glTF kaynaklarının tarayıcıdan erişilebilir olması ve gerekiyorsa model sunucusunun CORS izni vermesi gerekir.

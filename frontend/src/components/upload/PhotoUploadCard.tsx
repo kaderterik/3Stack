@@ -12,12 +12,13 @@ type Props = {
   guide: string
   upload: MediaUpload
   demo: boolean
+  local?: boolean
   analyzePhoto?: PhotoApi['analyzePhoto']
 }
 
 type Analysis = { file: File; report?: QualityReport; error?: string }
 
-export function PhotoUploadCard({ view, title, guide, upload, demo, analyzePhoto }: Props) {
+export function PhotoUploadCard({ view, title, guide, upload, demo, local, analyzePhoto }: Props) {
   const titleId = useId()
   const [analysis, setAnalysis] = useState<Analysis>()
   const { file, previewUrl } = upload
@@ -50,6 +51,7 @@ export function PhotoUploadCard({ view, title, guide, upload, demo, analyzePhoto
       <QualityCheck
         report={demo ? demoQualityReport(view) : currentAnalysis?.report}
         analyzing={!demo && Boolean(file && analyzePhoto && !currentAnalysis)}
+        local={local && !demo}
       />
       {!demo && currentAnalysis?.error && <p className="upload-error" role="status">{currentAnalysis.error}</p>}
     </article>

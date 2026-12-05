@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { PatientSessionProvider } from './context/PatientSessionContext'
 import { PhotoUploadPage } from './pages/PhotoUploadPage'
 import type { ReconstructionService } from './services/reconstructionService'
+import { localPhotoApi, localReconstructionService } from './services/localReconstructionService'
 import type { SimulationService } from './services/simulationService'
 import type { ComparisonService } from './services/comparisonService'
 import type { HeadModel } from './types/reconstruction'
@@ -22,12 +23,12 @@ type AppProps = {
 
 export default function App({ reconstructionService, simulationService, comparisonService, onStartSimulation, onContinueToComparison }: AppProps) {
   return (
-    <PatientSessionProvider>
+    <PatientSessionProvider reconstructionService={reconstructionService ?? localReconstructionService}>
       <Routes>
-        <Route path="/" element={<PhotoUploadPage />} />
+        <Route path="/" element={<PhotoUploadPage api={reconstructionService ? undefined : localPhotoApi} local={!reconstructionService} />} />
         <Route path="/reconstruction" element={
           <Suspense fallback={<p className="page" role="status">Model ekranı yükleniyor…</p>}>
-            <ReconstructionPage service={reconstructionService} onContinue={onStartSimulation} />
+            <ReconstructionPage onContinue={onStartSimulation} />
           </Suspense>
         } />
         <Route path="/simulation" element={

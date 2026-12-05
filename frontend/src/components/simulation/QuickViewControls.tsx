@@ -1,11 +1,12 @@
 import type { CameraAngle, CameraCommand } from '../../types/simulation'
 
-const views: { id: CameraAngle; label: string }[] = [
+const views: { id: CameraAngle | 'rear'; label: string }[] = [
   { id: 'front', label: 'Ön' },
   { id: 'rightOblique', label: 'Sağ Çapraz' },
   { id: 'leftOblique', label: 'Sol Çapraz' },
   { id: 'rightProfile', label: 'Sağ Profil' },
   { id: 'leftProfile', label: 'Sol Profil' },
+  { id: 'rear', label: 'Arka' },
   { id: 'underside', label: 'Alt (Burun Ucu)' },
 ]
 

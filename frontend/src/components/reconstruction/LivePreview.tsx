@@ -37,7 +37,6 @@ export function LivePreview({ model, status, onModelLoaded }: PreviewProps) {
     <section className="panel rec-preview-panel" aria-labelledby="rec-preview-title">
       <h2 className="panel-title" id="rec-preview-title">Canlı Önizleme</h2>
       <div className="rec-preview-body">
-        <h3>3D Rekonstrüksiyon Önizleme</h3>
         <div className="rec-viewport">
           {model && current !== 'error' && (
             <Suspense fallback={null}>
