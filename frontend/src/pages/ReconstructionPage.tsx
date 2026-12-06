@@ -1,4 +1,4 @@
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Timer } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { Header } from '../components/layout/Header'
@@ -6,11 +6,34 @@ import { LivePreview } from '../components/reconstruction/LivePreview'
 import { PersonalNoseEditor } from '../components/reconstruction/PersonalNoseEditor'
 import { usePatientSession } from '../context/PatientSessionContext'
 import { isReconstructionDemoEnabled, reconstructionDemo } from '../mocks/reconstructionMock'
-import type { HeadModel } from '../types/reconstruction'
+import { angleLabels } from '../services/facePhoto'
+import type { HeadModel, ReconstructionJob } from '../types/reconstruction'
 import '../styles/reconstruction.css'
 
 type Props = {
   onContinue?: (model: HeadModel) => void
+}
+
+function ReconstructionTimer({ status, startedAt, elapsedSeconds }: Pick<ReconstructionJob, 'status' | 'startedAt' | 'elapsedSeconds'>) {
+  const running = status === 'queued' || status === 'processing'
+  const [now, setNow] = useState(() => performance.now())
+
+  useEffect(() => {
+    if (!running || startedAt === undefined) return
+    const tick = () => setNow(performance.now())
+    tick()
+    const interval = window.setInterval(tick, 1000)
+    return () => window.clearInterval(interval)
+  }, [running, startedAt])
+
+  const seconds = Math.floor(Math.max(0, running ? (now - (startedAt ?? now)) / 1000 : elapsedSeconds ?? 0))
+  return (
+    <div className="rec-timer">
+      <Timer size={16} aria-hidden="true" />
+      <span>{status === 'completed' ? 'Toplam süre' : 'Geçen süre'}</span>
+      <time dateTime={`PT${seconds}S`}>{seconds} sn</time>
+    </div>
+  )
 }
 
 export default function ReconstructionPage({ onContinue }: Props) {
@@ -54,6 +77,9 @@ export default function ReconstructionPage({ onContinue }: Props) {
         <div className="page-heading flex flex-wrap items-center">
           <h1>{inProgress ? '3D Model Oluşturuluyor' : job.status === 'completed' ? '3D Model Hazır' : '3D Model Oluşturma'}</h1>
           <span className="patient-label">Yeni Hasta Kaydı</span>
+          {!demo && (inProgress || job.elapsedSeconds !== undefined) && (
+            <ReconstructionTimer key={reconstruction?.id} status={job.status} startedAt={job.startedAt} elapsedSeconds={job.elapsedSeconds} />
+          )}
           {demo && (
             <a className="rec-demo-label" href={`${import.meta.env.BASE_URL}demo-head/ATTRIBUTION.txt`} target="_blank" rel="noreferrer" title="Demo taraması ve lisansı">Demo</a>
           )}
@@ -66,6 +92,9 @@ export default function ReconstructionPage({ onContinue }: Props) {
           {!inProgress && job.status !== 'completed' && (job.error ?? 'Model oluşturma işlemi bekleniyor.')}
         </p>
 
+        {job.usedProfiles && job.usedProfiles.length > 0 && (
+          <p className="page-description" role="status">{job.usedProfiles.map(view => angleLabels[view]).join(' ve ')} modele dahil edildi.</p>
+        )}
         {job.profileWarnings?.map((warning) => <p className="page-description" role="status" key={warning}>{warning}</p>)}
         <LivePreview model={model} status={job.status} onModelLoaded={setLoadedUrl} />
         {!demo && job.status === 'completed' && job.flameDraft && (

@@ -56,8 +56,13 @@ export function scalpSampler(head: BufferGeometry, scalp: Scalp) {
 
 export type ScalpSampler = ReturnType<typeof scalpSampler>
 
-// A broad upward transition at the forehead tapers toward the temples and nape.
-export const rootFade = (phi: number) => .085 + .073 * Math.max(0, Math.cos(phi)) ** 2
+export function frontContact(phi: number) {
+  const front = clamp((Math.cos(phi) + .23) / .63, 0, 1)
+  return front * front * (3 - 2 * front)
+}
+
+// The frontal and temporal roots need room to thin into the scalp.
+export const rootFade = (phi: number) => .085 + frontContact(phi) * (.087 - .024 * Math.sin(phi) ** 2)
 
 export function fiberAtlas(source?: Texture | null) {
   const canvas = document.createElement('canvas')
@@ -123,7 +128,7 @@ export function fiberAtlas(source?: Texture | null) {
     const i = (y * 28 + x) * 4
     const density = clamp((x - 2) / 24, 0, 1)
     const fiber = clamp(.55 + .24 * Math.sin(y * 1.72 + x * .08) + .18 * Math.sin(y * 2.86 - x * .15), .08, .96)
-    const tone = Math.round(211 + 38 * fiber)
+    const tone = Math.round(255 - 33 * density * (1 - fiber))
     const coverage = clamp(density * (.44 + .96 * fiber) + density ** 2 * .27, 0, 1)
     roots.data.set([tone, tone, tone, 255 * coverage], i)
   }
@@ -157,7 +162,9 @@ export function buildScalpCards(
       for (const side of [-1, 1]) {
         const [phi, theta, offset] = coordinates(t, side)
         const surface = sample.surface(phi, theta)
-        const p = surface.point.addScaledVector(surface.normal, offset)
+        const interior = clamp((boundary(phi) - theta - .035) / .25, 0, 1)
+        const hold = frontContact(phi) * (1 - interior * interior * (3 - 2 * interior))
+        const p = surface.point.addScaledVector(surface.normal, offset * (1 - hold * .88) + hold * .0010)
         points.push(p)
         scalpNormals.push(surface.normal)
         pos.push(p.x, p.y, p.z)
@@ -263,6 +270,21 @@ export function buildScalpCards(
       const direction = -.075 * Math.sin(initial - partShift) + .035 * Math.sin(initial * 7)
       const phi = initial + t * direction + side * width * (1 - .92 * t ** 2)
       return [phi, start + t * length, .00092 + .0018 * Math.sin(t * Math.PI) * (buzz ? .42 : 1)]
+    }, true)
+  }
+  // Guide the short temple roots into the side locks along the same fitted
+  // contour. Keep the ends swept to the side of the face.
+  for (const side of [-1, 1]) for (let i = 0; i < 42; i++) {
+    const seed = 42001 + i * 29 + side * 9643
+    const angle = side * (.41 + (i + .55 * noise(seed)) * .027)
+    const depth = .12 + .10 * noise(seed + 3)
+    const width = .009 + .006 * noise(seed + 8)
+    const travel = .08 + .09 * noise(seed + 13)
+    const tint = palette[1].clone().lerp(palette[2], .2 + .18 * noise(seed + 9))
+    addCard(seed, tint, (t, edge) => {
+      const phi = angle + side * travel * t + edge * width * (1 - .86 * t ** 2)
+      const theta = boundary(phi) - depth * (1 - t) - .022 + .03 * noise(seed + 15) * t
+      return [phi, theta, .0010 + .0032 * Math.sin(Math.PI * t)]
     }, true)
   }
   const result = new BufferGeometry()

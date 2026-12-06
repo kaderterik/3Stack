@@ -1,4 +1,4 @@
-import type { ModelInput } from './photo'
+import type { ModelInput, ProfileView } from './photo'
 import type { ModelSimulationMetadata } from './simulation'
 import type { FacePhoto } from '../services/facePhoto'
 import type { FlameFit } from '../services/flameClient'
@@ -27,6 +27,8 @@ export type ReconstructionJob = {
   jobId?: string
   progress?: number
   activeStage?: ReconstructionStage
+  /** Local start time on the performance.now() clock. */
+  startedAt?: number
   elapsedSeconds?: number
   estimatedRemainingSeconds?: number
   matchedLandmarks?: number
@@ -36,6 +38,7 @@ export type ReconstructionJob = {
   model?: HeadModel
   intermediateModel?: HeadModel
   flameDraft?: { fit: FlameFit; photos: readonly FacePhoto[] }
+  usedProfiles?: readonly ProfileView[]
   profileWarnings?: string[]
   device?: { name: string; cpu?: string; gpu?: string }
   serviceStatus?: 'active' | 'waiting' | 'unavailable'

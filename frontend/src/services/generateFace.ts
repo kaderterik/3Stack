@@ -2,9 +2,9 @@ import { Mesh, MeshStandardMaterial, Scene } from 'three'
 import type { HeadModel, ReconstructionJob, ReconstructionRequest, ServerReconstructionJob } from '../types/reconstruction'
 import { serializeModel } from '../utils/glbExporter'
 import { relativeNoseConfig } from '../utils/relativeNoseConfig'
-import { profileViews, requiredViews, requireFacePhoto, type FacePhoto } from './facePhoto'
+import { angleLabels, profileViews, requiredViews, requireFacePhoto, type FacePhoto } from './facePhoto'
 import { makeFlameGeometry } from './flameGeometry'
-import { fitFlameOnBackend, hasEditingGeometry, type FlameFit } from './flameClient'
+import { FlameFitInputError, fitFlameOnBackend, hasEditingGeometry, type FlameFit } from './flameClient'
 
 export async function generateFace(
   { id, input }: ReconstructionRequest,
@@ -49,6 +49,7 @@ export async function generateFace(
   }
 
   const profileWarnings: string[] = []
+  const profiles: FacePhoto[] = []
   for (const [index, view] of profileViews.entries()) {
     const file = input.optional[view]
     if (!file) continue
@@ -57,7 +58,7 @@ export async function generateFace(
       if (Math.sign(profile.yaw) !== Math.sign(photos[index + 1].yaw)) {
         throw new Error(`${index === 0 ? 'Sağ' : 'Sol'} Profil (90°): Fotoğraf aynı taraftaki 45° çekimle uyuşmuyor.`)
       }
-      photos.push(profile)
+      profiles.push(profile)
     } catch (error) {
       signal.throwIfAborted()
       profileWarnings.push(error instanceof Error ? error.message : 'Profil fotoğrafı okunamadı.')
@@ -65,9 +66,15 @@ export async function generateFace(
   }
 
   await update(68, { activeStage: 'face', faceStatus: 'processing' })
-  const fit = await fitFlameOnBackend(photos, signal)
+  const { fit, acceptedProfiles } = await fitWithProfiles(photos, profiles, signal)
+  const accepted = [...photos, ...acceptedProfiles]
+  const usedProfiles = profileViews.filter(view => acceptedProfiles.some(photo => photo.view === view))
+  for (const view of profileViews) {
+    if (!profiles.some(photo => photo.view === view) || usedProfiles.includes(view)) continue
+    profileWarnings.push(`${angleLabels[view]} ortak modele güvenilir biçimde hizalanamadı ve modelde kullanılmadı.`)
+  }
   await update(80, { activeStage: 'texture', faceStatus: 'completed', matchedLandmarks: fit.landmarks.length })
-  const model = await exportFlameHead(fit, photos, id, signal)
+  const model = await exportFlameHead(fit, accepted, id, signal)
   signal.addEventListener('abort', () => URL.revokeObjectURL(model.url), { once: true })
   return {
     ...job,
@@ -77,9 +84,24 @@ export async function generateFace(
     matchedLandmarks: fit.landmarks.length,
     faceStatus: 'completed',
     model,
+    usedProfiles,
     profileWarnings,
-    flameDraft: hasEditingGeometry(fit) ? { fit, photos } : undefined,
+    flameDraft: hasEditingGeometry(fit) ? { fit, photos: accepted } : undefined,
   }
+}
+
+async function fitWithProfiles(core: readonly FacePhoto[], profiles: readonly FacePhoto[], signal: AbortSignal) {
+  const candidates = profiles.length === 2 ? [profiles, [profiles[0]], [profiles[1]]] : profiles.length ? [profiles] : []
+  for (const acceptedProfiles of candidates) {
+    signal.throwIfAborted()
+    try {
+      const fit = await fitFlameOnBackend([...core, ...acceptedProfiles], signal)
+      return { fit, acceptedProfiles }
+    } catch (error) {
+      if (!(error instanceof FlameFitInputError) || !error.canRetryWithFewerProfiles) throw error
+    }
+  }
+  return { fit: await fitFlameOnBackend(core, signal), acceptedProfiles: [] }
 }
 
 export async function exportFlameHead(fit: FlameFit, photos: readonly FacePhoto[], id: string, signal: AbortSignal, personalCorrection = false): Promise<HeadModel> {
@@ -101,6 +123,7 @@ export async function exportFlameHead(fit: FlameFit, photos: readonly FacePhoto[
       adaptation: 'Shared head shape fitted by PyTorch with per-image expression and perspective cameras, textured by 3Stack',
       personalNoseCorrection: personalCorrection,
       reconstruction: fit.metrics,
+      sourceViews: photos.map(photo => photo.view),
       textureCoverage,
     }
     const scene = new Scene()

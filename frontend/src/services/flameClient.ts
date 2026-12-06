@@ -65,6 +65,17 @@ function responseError(detail: unknown) {
   return 'FLAME fotoğraf verileri geçersiz. Ön ve iki çapraz fotoğrafı yeniden yükleyin.'
 }
 
+export class FlameFitInputError extends Error {
+  constructor(message: string, readonly detail: unknown) {
+    super(message)
+  }
+
+  get canRetryWithFewerProfiles() {
+    const detail = this.detail
+    return !detail || typeof detail !== 'object' || !('code' in detail) || detail.code !== 'photo_angles'
+  }
+}
+
 function qualityAccepted(quality: FitQuality | undefined, views: number) {
   if (!quality?.limits) return false
   const belowLimit = (value: number, limit: number) =>
@@ -91,6 +102,7 @@ export async function fitFlameOnBackend(photos: readonly FacePhoto[], signal: Ab
     throw new Error('PyTorch FLAME servisine bağlanılamadı.')
   }
   const fit = await response.json() as FlameFit & { detail?: unknown }
+  if (response.status === 422) throw new FlameFitInputError(responseError(fit.detail), fit.detail)
   if (!response.ok) throw new Error(responseError(fit.detail))
   if (!triples(fit.positions, 5023) || !triples(fit.landmarks, 118)
     || !Array.isArray(fit.triangles) || fit.triangles.length !== 9976 * 3

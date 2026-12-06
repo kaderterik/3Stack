@@ -1,6 +1,6 @@
 import { BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LinearFilter, SRGBColorSpace, Triangle, Vector3 } from 'three'
 import type { FaceLandmark } from '../types/reconstruction'
-import type { FlameFit } from './flameClient'
+import { hasEditingGeometry, type FlameFit } from './flameClient'
 import { faceOval, type FacePhoto } from './facePhoto'
 import { segmentFacePhoto, selfieClass, type FaceSegmentation } from './faceSegmentation'
 import { colorHead } from './headMaterials'
@@ -21,21 +21,27 @@ const detailContours = [
   [168, 122, 196, 51, 45, 220, 115, 48, 64, 98, 2, 327, 294, 278, 344, 440, 275, 281, 419, 351],
   ...eyeContours,
 ]
+const browContours = detailContours.slice(0, 2)
 const clamp = (value: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, value))
 const smooth = (value: number) => value * value * (3 - 2 * value)
 const ramp = (value: number, lo: number, hi: number) => smooth(clamp((value - lo) / (hi - lo), 0, 1))
+const luma = (r: number, g: number, b: number) => .2126 * r + .7152 * g + .0722 * b
 
-function imageRegistration(photo: FacePhoto, anchors: [number, number][], indices: number[]) {
+function imageRegistration(photo: FacePhoto, anchors: [number, number][], indices: number[], visible?: (i: number) => boolean) {
   const width = 128
   const aspect = photo.canvas.height / photo.canvas.width
   const height = Math.round(width * aspect)
   const { points } = photo
-  const eyeWidth = Math.hypot(points[33].x - points[263].x, (points[33].y - points[263].y) * aspect)
+  // At 90° the interocular span collapses in projection. Use the height
+  // of the visible face to bound the local image warp in a profile.
+  const eyeWidth = visible ? .43 * photo.faceHeight / photo.canvas.width
+    : Math.hypot(points[33].x - points[263].x, (points[33].y - points[263].y) * aspect)
   const radius = eyeWidth * 0.20
   const dx = new Float32Array(width * height)
   const dy = new Float32Array(width * height)
   const weights = new Float32Array(width * height)
   for (const [i, [x, y]] of anchors.entries()) {
+    if (visible && !visible(i)) continue
     const point = points[indices[i]]
     const ex = point.x - x
     const ey = point.y - y
@@ -131,10 +137,8 @@ function depthBuffer(projected: FaceLandmark[], triangles: number[], width: numb
   return depth
 }
 
-function skinEdgeDistances({ categories, width, height }: FaceSegmentation) {
-  // Limit propagation to a few mask pixels around classified facial skin.
-  const distance = Float32Array.from(categories, (category) =>
-    category === selfieClass.face ? 12 : 0)
+function maskDistances(width: number, height: number, target: (i: number) => boolean) {
+  const distance = Float32Array.from({ length: width * height }, (_, i) => target(i) ? 0 : 12)
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x
@@ -158,9 +162,13 @@ function imageWeights(photo: FacePhoto, segmentation: FaceSegmentation) {
   const oval = createMask(photo, [faceOval], width, height, Math.max(3, photo.faceHeight / photo.canvas.height * height * 0.060))
   const eyes = createMask(photo, eyeContours, width, height, 0.85)
   const details = createMask(photo, detailContours, width, height, 1.8)
-  const edgeDistances = skinEdgeDistances(segmentation)
+  const brows = createMask(photo, browContours, width, height, 1.3)
+  const edgeDistances = maskDistances(width, height, i => categories[i] !== selfieClass.face)
+  const hairDistances = maskDistances(width, height, i => categories[i] === selfieClass.hair || hair[i] > .48)
   const skin = new Float32Array(width * height)
   const detail = new Uint8ClampedArray(width * height)
+  const eyebrow = new Uint8ClampedArray(width * height)
+  const fringe = new Uint8ClampedArray(width * height)
   const xs = faceOval.map((index) => photo.points[index].x)
   const left = Math.min(...xs), right = Math.max(...xs)
   const faceWidth = right - left
@@ -184,11 +192,17 @@ function imageWeights(photo: FacePhoto, segmentation: FaceSegmentation) {
       const semantic = ramp(probability, 0.44 - 0.07 * detailAlpha, 0.91) * ramp(margin, 0.04, 0.51)
       const eyeExclusion = (1 - eyes[i * 4 + 3] / 255) ** 3
       const boundary = ramp(edgeDistances[i], 0, 12 - 8 * detailAlpha)
+      const temple = ramp(Math.abs(u - (left + right) * .5) / faceWidth, .24, .43)
+        * ramp(v, brow - .39 * faceHeight, brow - .20 * faceHeight)
+        * (1 - ramp(v, brow + .19 * faceHeight, brow + .37 * faceHeight))
+      const nearHair = temple * (1 - ramp(hairDistances[i], 1, 10))
       skin[i] = semantic * faceArea * eyeExclusion * boundary
       detail[i] = details[i * 4 + 3]
+      eyebrow[i] = brows[i * 4 + 3]
+      fringe[i] = Math.round(255 * nearHair)
     }
   }
-  return { width, height, skin, detail }
+  return { width, height, skin, detail, eyebrow, fringe }
 }
 
 type ImageSource = {
@@ -251,7 +265,9 @@ function sampleSkin(source: ImageSource, x: number, y: number) {
     (w00 * pixels[p00 + c] + w01 * pixels[p01 + c] + w10 * pixels[p10 + c] + w11 * pixels[p11 + c]) / confidence
   const detail = (w00 * mask.detail[i00] + w01 * mask.detail[i01] + w10 * mask.detail[i10] + w11 * mask.detail[i11])
     / (255 * confidence)
-  return { r: sample(0), g: sample(1), b: sample(2), confidence, detail, maskPixel: maskIndex(source, Math.round(fx), Math.round(fy)) }
+  const maskPixel = maskIndex(source, Math.round(fx), Math.round(fy))
+  return { r: sample(0), g: sample(1), b: sample(2), confidence, detail, maskPixel,
+    eyebrow: mask.eyebrow[maskPixel] / 255, fringe: mask.fringe[maskPixel] / 255 }
 }
 
 const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]
@@ -293,12 +309,25 @@ function prepareView(photo: FacePhoto, fit: FlameFit, view: number, segmentation
   const depthWidth = Math.max(2, Math.round(width * downsample))
   const depthHeight = Math.max(2, Math.round(height * downsample))
   const source = { pixels, width, height, imageWeights: imageWeights(photo, segmentation) }
+  const depth = depthBuffer(projected, fit.triangles, depthWidth, depthHeight)
+  const editing = view >= 3 && hasEditingGeometry(fit) ? fit.editing : undefined
+  const visibleAnchor = view < 3 ? undefined : (i: number) => {
+    if (fit.landmarks[i][0] * photo.yaw * Math.PI / 180 >= .006) return false
+    const [u, v] = fit.anchorUV[view][i]
+    if (u < 0 || u > 1 || v < 0 || v > 1) return false
+    if (!editing) return true
+    const anchorDepth = editing.anchorVertices[i].reduce(
+      (result, vertex, k) => result + projected[vertex][2] * editing.anchorWeights[i][k], 0,
+    )
+    const visibleDepth = depth[Math.round(v * (depthHeight - 1)) * depthWidth + Math.round(u * (depthWidth - 1))]
+    return Number.isFinite(visibleDepth) && anchorDepth <= visibleDepth + .0045
+  }
   return {
     ...source, ...skinPalette(source, photo), projected, depthWidth, depthHeight,
     lowFrequencySkin: lowFrequencySkin(source, photo.faceHeight),
-    depth: depthBuffer(projected, fit.triangles, depthWidth, depthHeight),
+    depth,
     cosines: viewIncidence(projected, fit.triangles, height / width, fit.metrics.focal[view]),
-    registration: imageRegistration(photo, view < 3 ? fit.anchorUV[view] : [], fit.sourceIndices),
+    registration: imageRegistration(photo, fit.anchorUV[view], fit.sourceIndices, visibleAnchor),
   }
 }
 
@@ -445,6 +474,21 @@ export async function bakeFlameTexture(
   const indices = Array.from(geometry.getIndex()!.array)
   const colors = geometry.getAttribute('color')
   const positions = geometry.getAttribute('position')
+  const browTails = [70, 300].map(id => fit.landmarks[fit.sourceIndices.indexOf(id)]).sort((a, b) => a[0] - b[0])
+  const browCenterX = (browTails[0][0] + browTails[1][0]) * .5
+  const temple = Float32Array.from({ length: positions.count }, (_, i) => {
+    if (i >= 3931) return 0
+    const x = positions.getX(i), y = positions.getY(i)
+    const side = x < browCenterX ? -1 : 1
+    const tail = browTails[side < 0 ? 0 : 1]
+    const lateral = (x - tail[0]) * side
+    const height = y - tail[1]
+    // Preserve the actual eyebrows. Only reject displaced eyebrow detail
+    // farther out on the temples or above the fitted outer brow.
+    const aroundBrow = Math.max(ramp(lateral, .004, .021),
+      ramp(height, .010, .025) * ramp(lateral, -.024, .002))
+    return aroundBrow * ramp(height, -.055, -.035) * (1 - ramp(height, .039, .056))
+  })
   const projectedCount = fit.positions.length
   const textureCoordinates = new Float32Array(indices.length * 2)
   const color = new Color()
@@ -455,6 +499,8 @@ export async function bakeFlameTexture(
   if (indices.length / 3 > columns * columns) throw new Error('FLAME doku atlası model için yetersiz.')
   const contribution = sources.map(() => 0)
   const weights = new Float64Array(sources.length)
+  const strengths = new Float64Array(sources.length)
+  const templeColors = new Float64Array(sources.length * 3)
   const surfaceTriangle = new Triangle(new Vector3(), new Vector3(), new Vector3())
   let totalAreaSamples = 0
 
@@ -497,11 +543,14 @@ export async function bakeFlameTexture(
         const baseR = wa * ca[0] + wb * cb[0] + wc * cc[0]
         const baseG = wa * ca[1] + wb * cb[1] + wc * cc[1]
         const baseB = wa * ca[2] + wb * cb[2] + wc * cc[2]
+        const templeRegion = wa * temple[a] + wb * temple[b] + wc * temple[c]
         let r = 0
         let g = 0
         let blue = 0
         let total = 0
         let support = 0
+        let cleanTempleLight = 0
+        const templeSkinLight = templeRegion > .035 ? luma(baseR, baseG, baseB) : 0
         weights.fill(0)
         for (const { source, view, pa, pb, pc, gain, cos } of candidates) {
           const facing = wa * cos[a] + wb * cos[b] + wc * cos[c]
@@ -515,23 +564,71 @@ export async function bakeFlameTexture(
           const sample = observeTexel(source, px, py, z)
           if (!sample) continue
           const visibility = ramp(facing, 0.16, 0.56)
-          const strength = visibility * sample.confidence * source.quality
-          const preference = view === 0 ? 1.55 + 0.7 * sample.detail : view < 3 ? 1 : 0.65
-          const weight = strength * facing ** (2.6 + 2 * sample.detail) * preference
+          const seam = templeRegion * sample.fringe * (1 - sample.detail)
+          const eyebrowSpill = .96 * templeRegion * sample.eyebrow
           const light = source.lowFrequencySkin
           const offset = sample.maskPixel * 4
+          let templeShadow = 0, localIllumination = 0
+          if (templeSkinLight > 0 && light[offset + 3] >= 12) {
+            const skinLight = luma(light[offset] * gain[0], light[offset + 1] * gain[1], light[offset + 2] * gain[2])
+            const observedLight = luma(sample.r * gain[0], sample.g * gain[1], sample.b * gain[2])
+            const reference = clamp(skinLight, .86 * templeSkinLight, 1.08 * templeSkinLight)
+            const tissue = templeRegion * (1 - sample.detail)
+            // A narrow, high-contrast edge beside a broad photometric
+            // shadow is poor evidence where the photo meets unobserved skin.
+            templeShadow = tissue * (.68 + .32 * sample.fringe)
+              * ramp((reference - observedLight) / templeSkinLight, .18, .46)
+            localIllumination = tissue * ramp((templeSkinLight - skinLight) / templeSkinLight, .075, .27)
+          }
+          const strength = visibility * sample.confidence * source.quality
+            * (1 - .77 * seam) * (1 - eyebrowSpill) * (1 - .75 * templeShadow)
+          const preference = view === 0 ? 1.55 + 0.7 * sample.detail : view < 3 ? 1 : 0.65
+          const weight = strength * facing ** (2.6 + 2 * sample.detail) * preference
           // Correct broad photo shadows where observed texture meets the estimated skin tone.
           // Apply the offset to unfiltered colors so pores, freckles and small features remain.
-          const colorMatch = (0.94 - 0.49 * ramp(strength, 0.28, 0.90)) * (1 - 0.85 * sample.detail)
+          const colorMatch = Math.min(1, (0.94 - 0.49 * ramp(strength, 0.28, 0.90)) * (1 - 0.85 * sample.detail)
+            + .25 * seam + .37 * localIllumination)
             * ramp(light[offset + 3] / 255, 0.035, 0.23)
           const corrected = (channel: number, value: number, baseColor: number) => value * gain[channel]
             + colorMatch * clamp(baseColor - light[offset + channel] * gain[channel], -0.32 * baseColor, 0.58 * baseColor)
-          r += corrected(0, sample.r, baseR) * weight
-          g += corrected(1, sample.g, baseG) * weight
-          blue += corrected(2, sample.b, baseB) * weight
+          const red = corrected(0, sample.r, baseR)
+          const green = corrected(1, sample.g, baseG)
+          const azure = corrected(2, sample.b, baseB)
+          r += red * weight
+          g += green * weight
+          blue += azure * weight
           total += weight
           weights[view] = weight
           support = Math.max(support, strength)
+          if (templeRegion > .035) {
+            templeColors[view * 3] = red
+            templeColors[view * 3 + 1] = green
+            templeColors[view * 3 + 2] = azure
+            strengths[view] = strength
+            if (strength > .22 && sample.fringe < .20 && sample.eyebrow < .12) {
+              cleanTempleLight = Math.max(cleanTempleLight, luma(red, green, azure))
+            }
+          }
+        }
+        if (cleanTempleLight > 0) {
+          // Use another clear view of the same texel to discount a dark
+          // outlier. Consistent skin details and the actual brow keep their weights.
+          const reference = Math.min(cleanTempleLight, templeSkinLight * 1.08)
+          support = 0
+          for (let view = 0; view < weights.length; view++) {
+            const weight = weights[view]
+            if (weight <= 0) continue
+            const i = view * 3
+            const light = luma(templeColors[i], templeColors[i + 1], templeColors[i + 2])
+            const disagreement = ramp((reference - light) / Math.max(reference, 1), .14, .39)
+            const removed = weight * .90 * templeRegion * disagreement
+            r -= templeColors[i] * removed
+            g -= templeColors[i + 1] * removed
+            blue -= templeColors[i + 2] * removed
+            total -= removed
+            weights[view] -= removed
+            support = Math.max(support, strengths[view] * weights[view] / weight)
+          }
         }
         const observed = total > 0 ? ramp(support, 0.055, 0.65) : 0
         const scaleObservation = total > 0 ? observed / total : 0

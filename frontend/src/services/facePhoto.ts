@@ -9,7 +9,7 @@ export const faceVertexCount = 468
 export const faceOval = FaceLandmarker.FACE_LANDMARKS_FACE_OVAL.map(({ start }) => start)
 export const requiredViews = ['front', 'rightOblique', 'leftOblique'] as const
 export const profileViews = ['rightProfile', 'leftProfile'] as const
-const angleLabels = { front: 'Ön görünüm', rightOblique: 'Sağ çapraz görünüm', leftOblique: 'Sol çapraz görünüm',
+export const angleLabels = { front: 'Ön görünüm', rightOblique: 'Sağ çapraz görünüm', leftOblique: 'Sol çapraz görünüm',
   rightProfile: 'Sağ Profil (90°)', leftProfile: 'Sol Profil (90°)' }
 const forward = new Vector3(0, 0, 1)
 

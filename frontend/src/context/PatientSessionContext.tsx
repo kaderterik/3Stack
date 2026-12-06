@@ -66,15 +66,16 @@ export function PatientSessionProvider({ children, reconstructionService }: {
 
   function beginSimulation(originalModel: HeadModel) {
     if (!reconstruction) return
+    const usedViews = reconstructionJob.usedProfiles ?? reconstructionJob.flameDraft?.photos.map(photo => photo.view)
     setSimulation({
       id: `${reconstruction.id}:${originalModel.simulation?.modelId ?? originalModel.url}`,
       patientId: originalModel.simulation?.patientId ?? reconstruction.id.slice(0, 8).toUpperCase(),
       originalModel,
       photos: {
         ...reconstruction.input.photos,
-        rightProfile: reconstructionJob.flameDraft?.photos.some(photo => photo.view === 'rightProfile')
+        rightProfile: usedViews?.includes('rightProfile')
           ? reconstruction.input.optional.rightProfile ?? undefined : undefined,
-        leftProfile: reconstructionJob.flameDraft?.photos.some(photo => photo.view === 'leftProfile')
+        leftProfile: usedViews?.includes('leftProfile')
           ? reconstruction.input.optional.leftProfile ?? undefined : undefined,
       },
     })

@@ -7,7 +7,7 @@ import tied from '../../assets/hair/tied.glb?url'
 import type { HeadModel } from '../../types/reconstruction'
 import type { FacePhoto } from '../facePhoto'
 import type { FlameFit } from '../flameClient'
-import { buildGatheredCards, buildScalpCards, clamp, fiberAtlas, scalpSampler, type HairStyle } from './cards'
+import { buildGatheredCards, buildScalpCards, clamp, fiberAtlas, frontContact, scalpSampler, type HairStyle } from './cards'
 import { fitLongDrape } from './longDrape'
 import { observeHair, rasterDepth } from './observations'
 import { buildRootBed, fitHairEnvelope, fitHairline } from './scalpFit'
@@ -90,6 +90,14 @@ function safeTriangles(geometry: BufferGeometry, head: BufferGeometry) {
   return crossings.length
 }
 
+function useVertexOpacity(geometry: BufferGeometry) {
+  const color = geometry.getAttribute('color')
+  if (color.itemSize === 4) return
+  const rgba = new Float32Array(color.count * 4)
+  for (let i = 0; i < color.count; i++) rgba.set([color.getX(i), color.getY(i), color.getZ(i), 1], i * 4)
+  geometry.setAttribute('color', new Float32BufferAttribute(rgba, 4))
+}
+
 export async function addPresetHair(
   scene: Scene, fit: FlameFit, head: BufferGeometry, photos: readonly FacePhoto[], signal: AbortSignal,
 ): Promise<{ status: NonNullable<HeadModel['hairStatus']>; dispose?: () => void }> {
@@ -115,7 +123,8 @@ export async function addPresetHair(
   const palette = rgb.map(([r, g, b]) => new Color().setRGB(r / 255, g / 255, b / 255, SRGBColorSpace))
   const part = front.index === 0 ? desc.hairlinePartProxy : null
   const anchor = (id: number) => fit.landmarks[fit.sourceIndices.indexOf(id)]
-  const brow = (anchor(70)[1] + anchor(300)[1]) / 2
+  const browTails = [anchor(70), anchor(300)].sort((a, b) => a[0] - b[0])
+  const brow = (browTails[0][1] + browTails[1][1]) / 2
   const forehead = anchor(168)[1] + .023
   const chin = anchor(152)[1]
   const photo = photos[front.index]
@@ -143,7 +152,7 @@ export async function addPresetHair(
   let frontLocks: ReturnType<typeof fitLongDrape> | undefined
   try {
     signal.throwIfAborted()
-    const edge = fitHairline(scalp, sampler, observations, line, brow)
+    const edge = fitHairline(scalp, sampler, observations, line, browTails)
     const envelope = fitHairEnvelope(sampler, edge, observations, lift)
     roots = buildRootBed(head, scalp, edge, palette[1])
     const cards = buildScalpCards(sampler, edge, envelope, style, part, palette)
@@ -167,7 +176,7 @@ export async function addPresetHair(
       const shoulder = Math.max(brow + .015, peak - .084)
       const hem = style === 'tied' ? chin - .05 : chin - clamp(length * .132, -.002, .16)
       const mirror = style === 'medium' && (part ?? 0) < -.09 ? -1 : 1
-      const shades = new Float32Array(positions.count * 3)
+      const shades = new Float32Array(positions.count * 4)
       const vertex = new Vector3()
       for (let i = 0; i < positions.count; i++) {
         const x0 = positions.getX(i), y0 = positions.getY(i), z0 = positions.getZ(i)
@@ -192,7 +201,7 @@ export async function addPresetHair(
         coords.setX(i, (2 + coords.getX(i) * 507) / 1024)
         const tint = palette[1]
         const band = .94 + .10 * Math.sin(26 * x0 + 4.3 * z0) + .055 * Math.cos(44 * z0)
-        shades.set([tint.r * band, tint.g * band, tint.b * band], i * 3)
+        shades.set([tint.r * band, tint.g * band, tint.b * band, 1], i * 4)
       }
       if (mirror < 0) {
         const triangles = source.getIndex()!
@@ -222,11 +231,25 @@ export async function addPresetHair(
         const x = vertex.x - scalp.center.x, z = vertex.z - scalp.center.z
         vertex.x = scalp.center.x + x * (1 + (sx - 1) * mix)
         vertex.z = scalp.center.z + z * (1 + (sz - 1) * mix) + forwardPull * drapePull(vertex.y, x, z, chin)
+        const lateral = (vertex.x - scalp.center.x) / scalp.radii.x
+        const anterior = (vertex.z - scalp.center.z) / scalp.radii.z
+        const phi = Math.atan2(lateral, anterior)
+        const theta = Math.atan2(Math.hypot(lateral, anterior), (vertex.y - scalp.center.y) / scalp.radii.y)
+        const nearTemple = frontContact(phi) * clamp((Math.abs(lateral) - .45) / .25, 0, 1)
+          * clamp((vertex.y - brow + .040) / .055, 0, 1)
+        if (nearTemple > 0) {
+          // The front of the authored drape tapers into the same surface as
+          // the root cards. Preserve its free-hanging length below the temple.
+          const onScalp = sampler.point(phi, Math.min(theta, edge(phi) - .028), .0027)
+          vertex.lerp(onScalp, .91 * nearTemple)
+          const meetsRoots = clamp((edge(phi) + .13 - theta) / .20, 0, 1)
+          shades[i * 4 + 3] = 1 - .88 * nearTemple * meetsRoots
+        }
         sampler.clear(vertex, .002)
         positions.setXYZ(i, vertex.x, vertex.y, vertex.z)
       }
       source.computeVertexNormals()
-      source.setAttribute('color', new Float32BufferAttribute(shades, 3))
+      source.setAttribute('color', new Float32BufferAttribute(shades, 4))
       if (style === 'long-straight' || style === 'long-wavy') {
         frontLocks = fitLongDrape(source, sampler, scalp.center, scalp.radii.x, chin, observations, palette,
           style === 'long-wavy', signal)
@@ -236,6 +259,7 @@ export async function addPresetHair(
     if (source) parts.push(source)
     if (gathered) parts.push(gathered)
     if (frontLocks) parts.push(...frontLocks.parts)
+    if (source) parts.forEach(useVertexOpacity)
     const geometry = mergeGeometries(parts)
     if (!geometry) throw new Error('Saç kartları birleştirilemedi.')
     const crossings = safeTriangles(geometry, head)
