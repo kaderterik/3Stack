@@ -56,6 +56,9 @@ export function scalpSampler(head: BufferGeometry, scalp: Scalp) {
 
 export type ScalpSampler = ReturnType<typeof scalpSampler>
 
+// A broad upward transition at the forehead tapers toward the temples and nape.
+export const rootFade = (phi: number) => .085 + .073 * Math.max(0, Math.cos(phi)) ** 2
+
 export function fiberAtlas(source?: Texture | null) {
   const canvas = document.createElement('canvas')
   canvas.width = 1024
@@ -69,17 +72,38 @@ export function fiberAtlas(source?: Texture | null) {
   // become the cutout mask and survive GLB export in the base-color texture.
   for (let variant = 0; variant < 4; variant++) {
     const start = 512 + variant * 120
+    if (variant < 3) {
+      // Preserve a continuous but tapered core inside each lock as the
+      // individual subpixel fibers disappear into the lower texture mips.
+      const core = ctx.createImageData(120, 512)
+      for (let y = 0; y < 512; y++) {
+        const t = y / 511
+        const halfWidth = .32 * (1 - .62 * t ** 3)
+        const center = .5 + .032 * Math.sin(t * tau + variant) * Math.sin(t * Math.PI)
+        const ends = clamp(t / .09, 0, 1) * clamp((.96 - t) / .21, 0, 1)
+        for (let x = 0; x < 120; x++) {
+          const weight = clamp((halfWidth - Math.abs(x / 119 - center)) / .12, 0, 1)
+          const shade = Math.round(204 + 34 * noise(x * .9 + variant * 59))
+          const alpha = Math.round(255 * .68 * ends * weight)
+          const offset = 4 * (y * 120 + x)
+          core.data.set([shade, shade, shade, alpha], offset)
+        }
+      }
+      ctx.putImageData(core, start, 0)
+    }
     ctx.save()
     ctx.beginPath()
     ctx.rect(start + 3, 3, 114, 506)
     ctx.clip()
     for (let strand = 0; strand < 106; strand++) {
       const k = variant * 170 + strand
-      const x = start + 14 + 92 * noise(k)
-      const end = 405 + 102 * noise(k + 15)
+      const crossSection = noise(k)
+      const x = start + 14 + 92 * crossSection
+      const end = 365 + 140 * noise(k + 15)
       const bend = (noise(k + 58) - .5) * (8 + variant * 4)
       const tone = Math.round(200 + 54 * noise(k + 65))
-      const opacity = .58 + noise(k + 30) * .4
+      const edge = Math.min(crossSection, 1 - crossSection)
+      const opacity = (.62 + noise(k + 30) * .36) * (.28 + .72 * clamp(edge / .16, 0, 1))
       const alpha = ctx.createLinearGradient(0, 0, 0, end)
       alpha.addColorStop(0, `rgba(${tone},${tone},${tone},${opacity * .77})`)
       alpha.addColorStop(.21, `rgba(${tone},${tone},${tone},${opacity})`)
@@ -97,8 +121,10 @@ export function fiberAtlas(source?: Texture | null) {
   const roots = ctx.createImageData(28, 512)
   for (let y = 0; y < 512; y++) for (let x = 0; x < 28; x++) {
     const i = (y * 28 + x) * 4
-    const tone = Math.round(222 + 24 * noise(y * .67 + Math.round(x / 3) * 13))
-    const coverage = clamp((x - 1.8 - 7 * noise(y * .31) - 4 * noise(y + 5)) / 12, 0, 1)
+    const density = clamp((x - 2) / 24, 0, 1)
+    const fiber = clamp(.55 + .24 * Math.sin(y * 1.72 + x * .08) + .18 * Math.sin(y * 2.86 - x * .15), .08, .96)
+    const tone = Math.round(211 + 38 * fiber)
+    const coverage = clamp(density * (.44 + .96 * fiber) + density ** 2 * .27, 0, 1)
     roots.data.set([tone, tone, tone, 255 * coverage], i)
   }
   ctx.putImageData(roots, 996, 0)
@@ -117,17 +143,24 @@ export function buildScalpCards(
   const buzz = style === 'buzz'
   const short = style.startsWith('short') || style === 'curly' || buzz
   const partShift = clamp((part ?? 0) * 1.55, -.38, .38)
-  function addCard(seed: number, tint: Color, coordinates: (t: number, edge: number) => [number, number, number]) {
+  let cards = 0
+  function addCard(seed: number, tint: Color, coordinates: (t: number, edge: number) => [number, number, number],
+    fineRoot = false) {
     const first = pos.length / 3
-    const atlas = Math.floor(noise(seed + 2) * 4)
-    for (let j = 0; j <= 5; j++) {
-      const t = j / 5
+    const atlas = fineRoot ? 3 : Math.floor(noise(seed + 2) * 3)
+    const segments = fineRoot ? 5 : 8
+    const surfaceLighting = fineRoot ? .12 : .31
+    const points: Vector3[] = [], scalpNormals: Vector3[] = []
+    cards++
+    for (let j = 0; j <= segments; j++) {
+      const t = j / segments
       for (const side of [-1, 1]) {
         const [phi, theta, offset] = coordinates(t, side)
         const surface = sample.surface(phi, theta)
         const p = surface.point.addScaledVector(surface.normal, offset)
+        points.push(p)
+        scalpNormals.push(surface.normal)
         pos.push(p.x, p.y, p.z)
-        normal.push(surface.normal.x, surface.normal.y, surface.normal.z)
         uv.push((512 + atlas * 120 + (side < 0 ? 5 : 115)) / 1024, (4 + t * 504) / 512)
         const tone = (.95 + .10 * noise(seed + 26)) * (.86 + .14 * t)
         color.push(tint.r * tone, tint.g * tone, tint.b * tone)
@@ -137,49 +170,100 @@ export function buildScalpCards(
         index.push(p, p + 2, p + 1, p + 1, p + 2, p + 3)
       }
     }
+    const across = new Vector3(), along = new Vector3(), face = new Vector3()
+    for (let j = 0; j <= segments; j++) {
+      const row = 2 * j, previous = Math.max(0, row - 2), next = Math.min(2 * segments, row + 2)
+      across.subVectors(points[row + 1], points[row])
+      along.subVectors(points[next], points[previous]).add(points[next + 1]).sub(points[previous + 1])
+      face.crossVectors(along, across).normalize()
+      for (const k of [row, row + 1]) {
+        const scalpNormal = scalpNormals[k]
+        const mix = face.dot(scalpNormal) >= 0 ? surfaceLighting : -surfaceLighting
+        scalpNormal.multiplyScalar(1 - surfaceLighting).addScaledVector(face, mix).normalize()
+        normal.push(scalpNormal.x, scalpNormal.y, scalpNormal.z)
+      }
+    }
   }
-  // Radial rings converge here. Cross the crown with short individual cards
-  // so the vertex pole cannot become a visible patch of bare scalp.
-  for (let i = 0; i < 18; i++) {
-    const angle = i * tau / 18 + partShift
-    addCard(i + 941, palette[1], (t, side) => {
-      const along = (t - .45) * (.54 + .16 * noise(i + 901))
-      const width = side * (.08 + Math.sin(t * Math.PI) * .085)
-      const x = along * Math.sin(angle) + width * Math.cos(angle)
-      const z = along * Math.cos(angle) - width * Math.sin(angle)
-      const phi = Math.atan2(x, z), theta = Math.hypot(x, z)
-      return [phi, theta, .0017 + i % 3 * .0015 + envelope(phi, theta) * Math.sin(t * Math.PI) * (.72 + i % 3 * .10)]
-    })
+  // A visible part divides the flow into two banks. In its absence, make
+  // continuous neighboring paths across the crown without cutting a part.
+  for (const bank of part === null ? [0] : [-1, 1]) {
+    const lanes = 33
+    for (let layer = 0; layer < 3; layer++) for (let lane = 0; lane < lanes; lane++) {
+      const seed = 6071 + lane * 11 + layer * 367 + (bank + 1) * 1117
+      const z0 = (lane - (lanes - 1) / 2 + .32 * layer + .30 * (noise(seed) - .5)) * .040
+      const reach = Math.sqrt(Math.max(.08, .57 - z0 ** 2)) * (.79 + .18 * noise(seed + 1))
+      const start = .015 + layer * .038 + .067 * noise(seed + 12)
+      const width = .032 + noise(seed + 9) * .011
+      const tint = palette[1].clone().lerp(palette[noise(seed + 11) < .55 ? 2 : 0], .22)
+      addCard(seed, tint, (t, side) => {
+        const lift = Math.sin(t * Math.PI) ** .70
+        const wave = .025 * curve * Math.sin(t * tau * (1 + curve) + z0 * 6) * Math.sin(t * Math.PI)
+        const x = bank === 0 ? reach * (2 * t - 1) + .10 * z0 * t
+          : partShift * .51 * (1 - z0 ** 2) + bank * (start + t * reach)
+        const z = z0 - t * (.09 + .20 * (1 - Math.abs(z0))) + (bank || 1) * wave
+          + side * width * (.63 + .37 * Math.sin(t * Math.PI)) * (1 - .65 * t ** 4)
+        const phi = Math.atan2(x, z), theta = Math.hypot(x, z)
+        const height = envelope(phi, theta) * (buzz ? .20 : .55 + .14 * layer)
+        return [phi, theta, .0017 + layer * .0007 + height * lift]
+      })
+    }
   }
   // Offset and stagger the root layers. Each ribbon has its own taper, bend
   // and color, including on the back of the head.
   const rings = buzz ? 11 : 8
   for (let layer = 0; layer < 3; layer++) for (let row = 0; row < rings; row++) {
     const radial = (row + .28 + layer * .28) / rings
-    const count = Math.max(10, Math.ceil((buzz ? 83 : 55) * Math.sin(.14 + radial * 1.51)))
+    const count = Math.max(10, Math.ceil((buzz ? 83 : 68) * Math.sin(.14 + radial * 1.51)))
     for (let i = 0; i < count; i++) {
-      const seed = pos.length + row * 17 + layer * 471
+      const seed = 18001 + i * 11 + row * 997 + layer * 11213
       const initial = (i + .37 * layer + .50 * noise(seed)) * tau / count
       const start = Math.max(.009, (radial + .033 * (noise(seed + 1) - .5)) * boundary(initial))
-      const width = (buzz ? .56 : .61) * tau / count * (.80 + noise(seed + 6) * .35)
+      if (start < .31) continue
+      const width = (buzz ? .56 : .67 - .06 * layer) * tau / count * (.86 + noise(seed + 6) * .23)
       const length = (buzz ? .20 : style === 'curly' ? .49 : short ? .56 : .64) * (.77 + noise(seed + 3) * .55)
       const tint = palette[1].clone().lerp(palette[noise(seed + 9) < .22 ? 0 : noise(seed + 4) > .78 ? 2 : 1], .42)
-      const sway = (noise(seed + 11) - .5) * (buzz ? .10 : .27)
-      const bend = Math.sin(initial - partShift) * (style === 'tied' ? -.32 : .28) + sway
+      const sway = (noise(seed + 11) - .5) * (buzz ? .10 : .16)
+      const bend = Math.sin(initial - partShift) * (style === 'tied' ? -.30 : .24) + sway
+      const curlAt = (t: number) => Math.sin(t * tau * (curve > .9 ? 1.26 : .72)) * curve
+      const direction = (t: number) => initial + partShift * (1 - radial) * .54 + bend * t + .085 * curlAt(t)
+      // Bound the whole path before sampling it. Clamping individual rows
+      // to a shifting limit can fold a ribbon back over itself at the temple.
+      const limit = Math.min(...Array.from({ length: 7 }, (_, j) => {
+        const phi = direction(j / 6)
+        return boundary(phi) - rootFade(phi) * .26 - width * .19
+      }))
+      const travel = Math.min(length, limit - start)
+      if (travel <= .028) continue
       addCard(seed, tint, (t, side) => {
-        const curl = Math.sin(t * tau * (curve > .9 ? 1.26 : .72)) * curve
-        const phi = initial + partShift * (1 - radial) * .75 + bend * t + .15 * curl
-        const limit = boundary(phi) + .010 + .027 * noise(seed + 18)
-        const travel = Math.max(.018, Math.min(length, limit - start))
-        const tip = Math.min(limit, start + travel * t)
-        const rootDistance = clamp((limit - tip) / .14, 0, 1)
-        const takeoff = Math.min(1, t * 4) * (.89 + .11 * Math.sin(t * Math.PI))
-        const volume = envelope(phi, tip) * (buzz ? .25 : .28 + layer * .34) * (.84 + .34 * noise(seed + 13))
-        const off = .00115 + layer * .00065 + volume * (.43 + .57 * rootDistance) * takeoff * (1 + .12 * curl)
-        const half = width * (.48 + .52 * Math.sin(Math.PI * t)) * (1 - .80 * t ** 4)
+        const curl = curlAt(t)
+        const phi = direction(t)
+        const tip = start + travel * t
+        const rootDistance = clamp((boundary(phi) - tip) / .19, 0, 1)
+        const rise = Math.sin(Math.PI / 2 * clamp(t / .31, 0, 1))
+        const settle = Math.sin(Math.PI / 2 * clamp((1 - t) / .26, 0, 1))
+        const volume = envelope(phi, tip) * (buzz ? .25 : .56 + layer * .18)
+        const off = .00115 + layer * .00065 + volume * (.67 + .33 * rootDistance) * rise * settle * (1 + .07 * curl)
+        const half = width * (.55 + .45 * Math.sin(Math.PI * t)) * (1 - .87 * t ** 3)
         return [phi + side * half, tip, off + side * curl * .00065]
       })
     }
+  }
+  // Sparse roots bridge the transition at the forehead, temples and nape.
+  // Keep them close to the fitted skin and stagger their start points.
+  const wisps = buzz ? 128 : 168
+  for (let i = 0; i < wisps; i++) {
+    const seed = 34001 + i * 13
+    const initial = (i + 1.18 * noise(seed)) * tau / wisps
+    const spread = rootFade(initial)
+    const start = boundary(initial) - spread * (.42 + .36 * noise(seed + 3))
+    const width = (.004 + .007 * noise(seed + 8)) * (buzz ? .74 : 1)
+    const length = spread * (.50 + .60 * noise(seed + 9))
+    const tint = palette[1].clone().lerp(palette[2], .34 + noise(seed + 4) * .38)
+    addCard(seed, tint, (t, side) => {
+      const direction = -.075 * Math.sin(initial - partShift) + .035 * Math.sin(initial * 7)
+      const phi = initial + t * direction + side * width * (1 - .92 * t ** 2)
+      return [phi, start + t * length, .00092 + .0018 * Math.sin(t * Math.PI) * (buzz ? .42 : 1)]
+    }, true)
   }
   const result = new BufferGeometry()
   result.setAttribute('position', new Float32BufferAttribute(pos, 3))
@@ -187,7 +271,7 @@ export function buildScalpCards(
   result.setAttribute('color', new Float32BufferAttribute(color, 3))
   result.setAttribute('normal', new Float32BufferAttribute(normal, 3))
   result.setIndex(index)
-  return { geometry: result, cards: pos.length / 36 }
+  return { geometry: result, cards }
 }
 
 /** Short curled ribbons gathered at the nape, for masks showing a compact tie. */

@@ -1,5 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Vector3, type Color } from 'three'
-import { clamp, type ScalpSampler } from './cards'
+import { clamp, rootFade, type ScalpSampler } from './cards'
 import type { HairObservation, fitScalp } from './observations'
 
 const turn = Math.PI * 2
@@ -107,9 +107,19 @@ export function fitHairEnvelope(
     if (lastSupported > 0) return clamp(lastSupported * .93, .003, .045)
     return constrained ? Math.min(prior, .007) : prior
   })
-  const filtered = samples.map((val, i) => {
+  const apex = samples.filter((_, i) => i % rows === 0).sort((a, b) => a - b)[Math.floor(columns / 2)]
+  const columnsSmoothed = samples.map((val, i) => {
     const previous = samples[(i + samples.length - rows) % samples.length]
     const next = samples[(i + rows) % samples.length]
+    return (previous + 2 * val + next) / 4
+  })
+  // Adjacent ring estimates can select different depth steps. Smooth those
+  // jumps and make the pole approach a single height from every direction.
+  const filtered = columnsSmoothed.map((val, i) => {
+    const row = i % rows
+    if (row === 0) return apex
+    const previous = row === 1 ? apex : columnsSmoothed[i - 1]
+    const next = row === rows - 1 ? val : columnsSmoothed[i + 1]
     return (previous + 2 * val + next) / 4
   })
   return (phi: number, theta: number) => {
@@ -135,7 +145,7 @@ export function buildRootBed(head: BufferGeometry, scalp: Scalp, edge: (phi: num
     const rise = (p.y - scalp.center.y) / scalp.radii.y
     const phi = Math.atan2(x, z)
     const theta = Math.atan2(Math.hypot(x, z), rise)
-    return { p, normal, distance: edge(phi) - theta }
+    return { p, normal, distance: (edge(phi) - theta) / rootFade(phi) }
   })
   // Clip actual FLAME triangles at the root line. This scalp-close layer
   // fills the small gaps under fibers without changing the head mesh or UVs.
@@ -159,8 +169,8 @@ export function buildRootBed(head: BufferGeometry, scalp: Scalp, edge: (phi: num
       positions.push(v.x, v.y, v.z)
       shading.push(n.x, n.y, n.z)
       // U controls the feathered root band. V is continuous across triangles.
-      uv.push((996.5 + 23 * clamp(distance / .066, 0, 1)) / 1024, .06 + .88 * clamp(.5 + p.y * 2 + p.x * 3 + p.z * 1.2, 0, 1))
-      const tone = .82 + .09 * Math.sin(p.x * 242 + p.z * 119)
+      uv.push((996.5 + 26 * clamp(distance, 0, 1)) / 1024, .06 + .88 * clamp(.5 + p.y * 2 + p.x * 3 + p.z * 1.2, 0, 1))
+      const tone = .75 + .14 * clamp(distance, 0, 1) + .07 * Math.sin(p.x * 242 + p.z * 119)
       colors.push(tint.r * tone, tint.g * tone, tint.b * tone)
     }
     indices.push(first, first + 1, first + 2)

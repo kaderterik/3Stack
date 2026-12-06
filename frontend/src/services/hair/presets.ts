@@ -8,6 +8,7 @@ import type { HeadModel } from '../../types/reconstruction'
 import type { FacePhoto } from '../facePhoto'
 import type { FlameFit } from '../flameClient'
 import { buildGatheredCards, buildScalpCards, clamp, fiberAtlas, scalpSampler, type HairStyle } from './cards'
+import { fitLongDrape } from './longDrape'
 import { observeHair, rasterDepth } from './observations'
 import { buildRootBed, fitHairEnvelope, fitHairline } from './scalpFit'
 import { hairHeadCrossings } from './validation'
@@ -139,6 +140,7 @@ export async function addPresetHair(
   let cardGeometry: BufferGeometry | undefined
   let roots: BufferGeometry | undefined
   let gathered: BufferGeometry | undefined
+  let frontLocks: ReturnType<typeof fitLongDrape> | undefined
   try {
     signal.throwIfAborted()
     const edge = fitHairline(scalp, sampler, observations, line, brow)
@@ -205,9 +207,13 @@ export async function addPresetHair(
       const trimmed: number[] = []
       for (let i = 0; i < triangles.length; i += 3) {
         const [a, b, c] = [triangles[i], triangles[i + 1], triangles[i + 2]]
-        // The authored locks cover the drape. Remove the duplicate crown
-        // surface so it cannot sit above the fitted root cards like a cap.
-        if (Math.min(positions.getY(a), positions.getY(b), positions.getY(c)) < scalp.crown - .036) trimmed.push(a, b, c)
+        const bottom = Math.min(positions.getY(a), positions.getY(b), positions.getY(c))
+        const x = (positions.getX(a) + positions.getX(b) + positions.getX(c)) / 3 - scalp.center.x
+        const z = (positions.getZ(a) + positions.getZ(b) + positions.getZ(c)) / 3 - scalp.center.z
+        // Authored locks supply the drape. Let the fitted roots own the
+        // forehead and crown, where overlapping templates can form a second rim.
+        const forehead = bottom > brow + .003 && z > .50 * scalp.radii.z && Math.abs(x) < .73 * scalp.radii.x
+        if (bottom < scalp.crown - .036 && !forehead) trimmed.push(a, b, c)
       }
       source.setIndex(trimmed)
       for (let i = 0; i < positions.count; i++) {
@@ -221,10 +227,15 @@ export async function addPresetHair(
       }
       source.computeVertexNormals()
       source.setAttribute('color', new Float32BufferAttribute(shades, 3))
+      if (style === 'long-straight' || style === 'long-wavy') {
+        frontLocks = fitLongDrape(source, sampler, scalp.center, scalp.radii.x, chin, observations, palette,
+          style === 'long-wavy', signal)
+      }
     }
     const parts = [roots, cardGeometry]
     if (source) parts.push(source)
     if (gathered) parts.push(gathered)
+    if (frontLocks) parts.push(...frontLocks.parts)
     const geometry = mergeGeometries(parts)
     if (!geometry) throw new Error('Saç kartları birleştirilemedi.')
     const crossings = safeTriangles(geometry, head)
@@ -237,7 +248,7 @@ export async function addPresetHair(
     mesh.name = 'AvatarHair'
     mesh.userData = { role: 'avatar-hair', source: asset ? 'MakeHuman CC0 and layered hair cards' : 'Layered hair cards',
       style, compactTie, estimatedRear: true, observedLength: length, crownLift: lift, partProxy: part, cards: cards.cards, colorSrgb: rgb[1],
-      contour, flowCoherence: flow, clippedTriangles: crossings }
+      contour, flowCoherence: flow, clippedTriangles: crossings, frontLocks: frontLocks?.fits }
     scene.add(mesh)
     return { status: 'estimated', dispose: () => {
       mesh.removeFromParent()
@@ -253,5 +264,6 @@ export async function addPresetHair(
     cardGeometry?.dispose()
     roots?.dispose()
     gathered?.dispose()
+    frontLocks?.parts.forEach(part => part.dispose())
   }
 }
