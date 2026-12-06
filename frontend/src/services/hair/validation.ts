@@ -48,6 +48,11 @@ export function checkHairGeometry(hair: BufferGeometry, head: BufferGeometry) {
   }
   const boundaryEdges = [...edgeUse.values()].filter(count => count === 1).length
   const nonManifoldEdges = [...edgeUse.values()].filter(count => count > 2).length
+  const { intersectionPairs, triangles: crossing } = hairHeadCrossings(hair, head)
+  return { vertices, triangles: index.length / 3, boundaryEdges, nonManifoldEdges, intersectingHairTriangles: crossing.length, intersectionPairs }
+}
+
+export function hairHeadCrossings(hair: BufferGeometry, head: BufferGeometry) {
   const faceA = triangles(hair), faceB = triangles(head)
   const size = 0.014
   const bins = new Map<string, number[]>()
@@ -73,8 +78,9 @@ export function checkHairGeometry(hair: BufferGeometry, head: BufferGeometry) {
     ray.direction.divideScalar(length)
     return ray.intersectTriangle(b[0], b[1], b[2], false, hit) !== null && hit.distanceToSquared(p) <= (length + 1e-7) ** 2
   })
-  let intersectionPairs = 0, intersectingHairTriangles = 0
-  for (const face of faceA) {
+  let intersectionPairs = 0
+  const crossing: number[] = []
+  for (const [triangle, face] of faceA.entries()) {
     const candidates = new Set<number>()
     cells(face.box, key => { for (const i of bins.get(key) ?? []) candidates.add(i) })
     let intersectsHead = false
@@ -85,7 +91,7 @@ export function checkHairGeometry(hair: BufferGeometry, head: BufferGeometry) {
         intersectsHead = true
       }
     }
-    if (intersectsHead) intersectingHairTriangles++
+    if (intersectsHead) crossing.push(triangle)
   }
-  return { vertices, triangles: index.length / 3, boundaryEdges, nonManifoldEdges, intersectingHairTriangles, intersectionPairs }
+  return { intersectionPairs, triangles: crossing }
 }

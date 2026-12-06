@@ -49,6 +49,7 @@ export function recoverCamera(fit: FlameFit, photo: FacePhoto, view: number, cro
   }
   const rows = [rowX, rowY, rowZ]
   const offset = rows.map((row, i) => cameraCenter.getComponent(i) - row.dot(worldCenter))
+  const origin = rows.reduce((point, row, i) => point.addScaledVector(row, -offset[i]), new Vector3())
   const project = (x: number, y: number, z: number, out: Float64Array) => {
     const depth = -(rowZ.x * x + rowZ.y * y + rowZ.z * z + offset[2])
     out[0] = 0.5 + (rowX.x * x + rowX.y * y + rowX.z * z + offset[0]) * focal / depth
@@ -62,7 +63,7 @@ export function recoverCamera(fit: FlameFit, photo: FacePhoto, view: number, cro
     squared += ((buffer[0] - (0.5 - camera.x * focal / camera.z)) * photo.canvas.width) ** 2
       + ((buffer[1] - (0.5 + camera.y * focal / (camera.z * aspect))) * photo.canvas.height) ** 2
   }
-  return { project, rmsPx: Math.sqrt(squared / pairs.length) }
+  return { project, origin, up: rowY, direction: rowZ.clone().negate(), rmsPx: Math.sqrt(squared / pairs.length) }
 }
 
 /** Rasterizes perspective-correct depth at mask pixel centers. */
@@ -150,12 +151,21 @@ function describeHair(mask: Uint8Array, seg: FaceSegmentation, photo: FacePhoto,
   const leftEdge = new Int32Array(height).fill(width)
   const rightEdge = new Int32Array(height).fill(-1)
   const samples: number[][] = [[], [], []]
+  const colorPixels: number[][] = []
   let left = 0, right = 0, clipped = 0, total = 0
-  let nape = 0
+  let nape = 0, scalpTop = height
+  let directionX = 0, directionY = 0, directionWeight = 0
   const image = photo.canvas
   const pixels = image.getContext('2d')!.getImageData(0, 0, image.width, image.height).data
   const inside = distanceFrom(mask, width, height, 0)
+  const imageOffset = (x: number, y: number) =>
+    (Math.floor((y + 0.5) * image.height / height) * image.width + Math.floor((x + 0.5) * image.width / width)) * 4
+  const light = (x: number, y: number) => {
+    const i = imageOffset(x, y)
+    return .21 * pixels[i] + .72 * pixels[i + 1] + .07 * pixels[i + 2]
+  }
   for (let i = 0; i < mask.length; i++) {
+    if (Number.isFinite(headDepth[i])) scalpTop = Math.min(scalpTop, Math.floor(i / width))
     if (!mask[i]) continue
     const x = i % width, y = Math.floor(i / width)
     countByRow[y]++
@@ -167,14 +177,25 @@ function describeHair(mask: Uint8Array, seg: FaceSegmentation, photo: FacePhoto,
     total++
     if (y / height > chin.y - faceHeight * .32 && y / height < chin.y + faceHeight * .20
       && (x / width - brow.x) * Math.sign(photo.yaw) < 0 && !Number.isFinite(headDepth[i])) nape++
-    if (i % 13 === 0 && seg.confidence[1][i] >= 0.90 && inside[i] >= 5 && y / height < chin.y) {
-      const p = (Math.floor((y + 0.5) * image.height / height) * image.width + Math.floor((x + 0.5) * image.width / width)) * 4
-      for (let c = 0; c < 3; c++) samples[c].push(pixels[p + c])
+    if (i % 13 === 0 && seg.confidence[selfieClass.hair][i] >= 0.90 && inside[i] >= 3 && y / height < chin.y) {
+      const p = imageOffset(x, y)
+      if (inside[i] >= 5) for (let c = 0; c < 3; c++) samples[c].push(pixels[p + c])
+      if (Math.max(pixels[p], pixels[p + 1], pixels[p + 2]) < 249) colorPixels.push([pixels[p], pixels[p + 1], pixels[p + 2]])
+      if (y / height < brow.y && x > 1 && x < width - 2 && y > 1 && y < height - 2) {
+        const dx = light(x + 1, y) - light(x - 1, y), dy = light(x, y + 1) - light(x, y - 1)
+        const strength = Math.hypot(dx, dy)
+        if (strength > 4) {
+          directionX += (dx * dx - dy * dy) / strength
+          directionY += 2 * dx * dy / strength
+          directionWeight += strength
+        }
+      }
     }
   }
-  let lower = 0, sum = 0
+  let upper = 0, lower = 0, sum = 0
   for (const [y, count] of countByRow.entries()) {
     sum += count
+    if (!upper && sum >= total * .015) upper = y
     if (sum >= total * 0.992) { lower = y; break }
   }
   const browSpan = Math.abs(photo.points[33].x - photo.points[263].x)
@@ -199,8 +220,21 @@ function describeHair(mask: Uint8Array, seg: FaceSegmentation, photo: FacePhoto,
     }
     return changes
   })
+  const crownBends = [leftEdge, rightEdge].flatMap(edge => {
+    const changes = []
+    for (let y = upper + step; y < Math.min(brow.y * height, lower - step); y += step) {
+      const row = [edge[y - step], edge[y], edge[y + step]]
+      if (row.every(x => x > 1 && x < width - 2)) changes.push(Math.abs(row[0] + row[2] - 2 * row[1]) / spanPixels)
+    }
+    return changes
+  })
+  const luma = (rgb: number[]) => rgb[0] * .21 + rgb[1] * .72 + rgb[2] * .07
+  colorPixels.sort((a, b) => luma(a) - luma(b))
+  const palette = colorPixels.length >= 12
+    ? [.32, .61, .82].map(p => colorPixels[Math.floor(p * (colorPixels.length - 1))]) : null
   return {
     color: samples[0].length >= 8 ? samples.map(median) : null,
+    palette,
     sideFractions: [left / total, right / total],
     cropped: clipped / total > 0.0035,
     bottomCropped: countByRow[height - 1] > 3,
@@ -209,6 +243,9 @@ function describeHair(mask: Uint8Array, seg: FaceSegmentation, photo: FacePhoto,
     hairlinePartProxy: part,
     maskCoverage: total / mask.length,
     outlineBend: bends.length >= 8 ? median(bends) : null,
+    crownBend: crownBends.length >= 6 ? median(crownBends) : null,
+    crownLift: clamp((scalpTop - upper) / spanPixels, -.10, .42),
+    flowCoherence: directionWeight > 100 ? Math.hypot(directionX, directionY) / directionWeight : null,
     napeOutsideHead: nape / Math.max(1, spanPixels ** 2),
   }
 }
@@ -228,6 +265,7 @@ export async function observeHair(photos: readonly FacePhoto[], fit: FlameFit, s
     const camera = recoverCamera(fit, photo, i, scalp.crown)
     const headDepth = rasterDepth(fit.views[i], fit.triangles, width, height)
     observations.push({ index: i, width, height, hair, signed, camera, headDepth,
+      hairConfidence: segmentation.confidence[selfieClass.hair],
       description: describeHair(hair, segmentation, photo, headDepth) })
   }
   return { scalp, observations }
