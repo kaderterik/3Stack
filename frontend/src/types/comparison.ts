@@ -1,6 +1,6 @@
 import type { FaceLandmark } from './reconstruction'
 
-export type ComparisonMode = 'side' | 'curtain' | 'overlay' | 'difference'
+export type ComparisonMode = 'side' | 'curtain'
 
 export type ComparisonAlignment = {
   verified: true

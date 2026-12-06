@@ -298,7 +298,7 @@ function prepareView(photo: FacePhoto, fit: FlameFit, view: number, segmentation
     lowFrequencySkin: lowFrequencySkin(source, photo.faceHeight),
     depth: depthBuffer(projected, fit.triangles, depthWidth, depthHeight),
     cosines: viewIncidence(projected, fit.triangles, height / width, fit.metrics.focal[view]),
-    registration: imageRegistration(photo, fit.anchorUV[view], fit.sourceIndices),
+    registration: imageRegistration(photo, view < 3 ? fit.anchorUV[view] : [], fit.sourceIndices),
   }
 }
 
@@ -331,8 +331,8 @@ function observeTexel(view: TextureSource, x: number, y: number, z: number) {
 }
 
 function exposureGains(sources: TextureSource[]) {
-  // Compare the same visible, well-segmented FLAME vertices in the three photos.
-  const pairs = [[0, 1], [0, 2], [1, 2]].map(([a, b]) => {
+  // Compare the same visible, well-segmented FLAME vertices across photos.
+  function compare(a: number, b: number) {
     const samples: number[][] = [[], [], []]
     for (let vertex = 0; vertex < 3931; vertex += 2) {
       if (Math.min(sources[a].cosines[vertex], sources[b].cosines[vertex]) < 0.48) continue
@@ -346,7 +346,8 @@ function exposureGains(sources: TextureSource[]) {
     }
     const count = samples[0].length
     return { weight: count >= 24 ? Math.min(count, 240) / 240 : 0, ratios: samples.map((channel) => median(channel) ?? 0) }
-  })
+  }
+  const pairs = [[0, 1], [0, 2], [1, 2]].map(([a, b]) => compare(a, b))
   const [ab, ac, bc] = pairs
   // Anchor exposure to the front. A small identity prior keeps disconnected views neutral.
   const e = ab.weight + bc.weight + 0.08, f = ac.weight + bc.weight + 0.08
@@ -357,6 +358,15 @@ function exposureGains(sources: TextureSource[]) {
     const c = ac.weight * ac.ratios[channel] + bc.weight * bc.ratios[channel]
     gains[1].push(clamp(Math.exp((f * b + bc.weight * c) / det), 0.85, 1.17))
     gains[2].push(clamp(Math.exp((e * c + bc.weight * b) / det), 0.85, 1.17))
+  }
+  for (let profile = 3; profile < sources.length; profile++) {
+    const overlap = [0, 1, 2].map((view) => compare(view, profile))
+    const total = overlap.reduce((sum, pair) => sum + pair.weight, 0)
+    gains.push([0, 1, 2].map(channel => {
+      const correction = overlap.reduce((sum, pair, view) =>
+        sum + pair.weight * (pair.ratios[channel] + Math.log(gains[view][channel])), 0)
+      return clamp(Math.exp(correction / (total + .08)), .85, 1.17)
+    }))
   }
   return gains
 }
@@ -506,7 +516,7 @@ export async function bakeFlameTexture(
           if (!sample) continue
           const visibility = ramp(facing, 0.16, 0.56)
           const strength = visibility * sample.confidence * source.quality
-          const preference = view === 0 ? 1.55 + 0.7 * sample.detail : 1
+          const preference = view === 0 ? 1.55 + 0.7 * sample.detail : view < 3 ? 1 : 0.65
           const weight = strength * facing ** (2.6 + 2 * sample.detail) * preference
           const light = source.lowFrequencySkin
           const offset = sample.maskPixel * 4

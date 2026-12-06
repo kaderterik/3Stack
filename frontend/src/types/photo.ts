@@ -1,4 +1,6 @@
 export type RequiredView = 'front' | 'rightOblique' | 'leftOblique'
+export type ProfileView = 'rightProfile' | 'leftProfile'
+export type PhotoView = RequiredView | ProfileView
 export type MediaKind = 'photo' | 'video'
 export type AnalysisStatus = 'waiting' | 'active' | 'unavailable'
 

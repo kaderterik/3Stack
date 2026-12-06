@@ -25,6 +25,14 @@ export type FlameFit = {
   views: FaceLandmark[][]
   /** Normalized projection of the 105 official correspondence anchors, in sourceIndices order. */
   anchorUV: [number, number][][]
+  editing?: {
+    rotations: [FaceLandmark, FaceLandmark, FaceLandmark][]
+    /** Per image: camera-space X/Y shift and positive camera distance. */
+    cameraOffsets?: FaceLandmark[]
+    anchorVertices: FaceLandmark[]
+    anchorWeights: FaceLandmark[]
+    requiresReview?: boolean
+  }
   metrics: {
     initial: { normalizedRms: number; noseRms: number; perView: number[] }
     cameraOnly: { normalizedRms: number; noseRms: number; perView: number[] }
@@ -76,16 +84,14 @@ export async function fitFlameOnBackend(photos: readonly FacePhoto[], signal: Ab
     rotation: rotation.toArray(),
   }))
   const response = await fetch(api + '/fit', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ views }), signal,
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FLAME-Nose-Review': '1' },
+    body: JSON.stringify({ views }), signal,
   })
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('PyTorch FLAME servisine bağlanılamadı.')
   }
   const fit = await response.json() as FlameFit & { detail?: unknown }
   if (!response.ok) throw new Error(responseError(fit.detail))
-  if (!qualityAccepted(fit.metrics?.quality, views.length)) {
-    throw new Error('FLAME burun ve görünüm kalite kontrolü doğrulanamadı. Yerel FLAME servisini kontrol edin.')
-  }
   if (!triples(fit.positions, 5023) || !triples(fit.landmarks, 118)
     || !Array.isArray(fit.triangles) || fit.triangles.length !== 9976 * 3
     || fit.triangles.some((index) => !Number.isInteger(index) || index < 0 || index >= 5023)
@@ -100,5 +106,25 @@ export async function fitFlameOnBackend(photos: readonly FacePhoto[], signal: Ab
     || fit.metrics.focal.some((value) => !Number.isFinite(value) || value <= 0)) {
     throw new Error('FLAME servisi eksik geometri veya kamera verisi döndürdü.')
   }
+  const quality = fit.metrics.quality
+  const reviewable = hasEditingGeometry(fit) && fit.editing.requiresReview === true
+    && quality?.limits && Number.isFinite(quality.faceRms) && quality.faceRms <= quality.limits.overall
+    && quality.facePerView?.length === 3
+    && quality.facePerView.every((value) => Number.isFinite(value) && value <= quality.limits.view)
+  if (!qualityAccepted(quality, 3) && !reviewable) {
+    throw new Error('FLAME burun ve görünüm kalite kontrolü doğrulanamadı. Yerel FLAME servisini kontrol edin.')
+  }
   return fit
+}
+
+export function hasEditingGeometry(fit: FlameFit): fit is FlameFit & { editing: NonNullable<FlameFit['editing']> } {
+  const editing = fit.editing
+  return Boolean(editing && Array.isArray(editing.rotations) && editing.rotations.length === fit.views.length
+    && editing.rotations.every((rotation) => triples(rotation, 3))
+    && (!editing.cameraOffsets || (triples(editing.cameraOffsets, fit.views.length)
+      && editing.cameraOffsets.every(([, , distance]) => distance > 0)))
+    && triples(editing.anchorVertices, fit.landmarks.length)
+    && editing.anchorVertices.every((row) => row.every((index) => Number.isInteger(index) && index >= 0 && index < fit.positions.length))
+    && triples(editing.anchorWeights, fit.landmarks.length)
+    && editing.anchorWeights.every((row) => row.every((weight) => weight >= -1e-6) && Math.abs(row[0] + row[1] + row[2] - 1) < .001))
 }

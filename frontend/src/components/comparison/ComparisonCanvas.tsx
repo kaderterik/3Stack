@@ -7,14 +7,11 @@ import type { ComparisonArtifacts, ComparisonMode } from '../../types/comparison
 import type { ComparisonData } from '../../types/simulation'
 import { comparisonTarget, useCameraSync, type ComparisonCameraSelection } from '../../hooks/useCameraSync'
 import {
-  calibratedScale, comparisonBackground, createComparisonStage, createDifferenceStage, createMeasurementLines,
-  createOverlayStage, prepareComparisonModels, validMeasurements, type PreparedComparison,
+  comparisonBackground, createComparisonStage, prepareComparisonModels, type PreparedComparison,
 } from '../../utils/comparisonScenes'
 
 export type ComparisonCanvasState = {
   models: PreparedComparison
-  differenceRange?: number
-  measurements: ReturnType<typeof validMeasurements>
 }
 
 type Props = {
@@ -22,8 +19,6 @@ type Props = {
   artifacts: ComparisonArtifacts
   mode: ComparisonMode
   curtain: number
-  opacity: number
-  showMeasurements: boolean
   selection: ComparisonCameraSelection
   cubes: RefObject<(HTMLDivElement | null)[]>
   onReady: (state: ComparisonCanvasState) => void
@@ -32,34 +27,29 @@ type Props = {
 }
 
 export function ComparisonCanvas({
-  data, artifacts, mode, curtain, opacity, showMeasurements, selection, cubes, onReady, onOrbit, onError,
+  data, artifacts, mode, curtain, selection, cubes, onReady, onOrbit, onError,
 }: Props) {
   const { scene: original } = useGLTF(data.originalModel.url, false, true)
   const { scene: edited } = useGLTF(data.editedModel.url, false, true)
-  const { alignment, difference, measurements } = artifacts
+  const { alignment } = artifacts
   const models = useMemo(() => prepareComparisonModels(original, edited, data, alignment), [original, edited, data, alignment])
   const stages = useMemo(() => ({
     before: createComparisonStage(clone(models.before)),
     after: createComparisonStage(clone(models.after)),
-    overlay: createOverlayStage(models.after),
   }), [models])
-  const diff = useMemo(() => models.aligned ? createDifferenceStage(models.after, difference) : null, [difference, models])
-  const lines = useMemo(() => models.aligned ? validMeasurements(measurements, calibratedScale(data)) : [], [data, measurements, models])
   const { gl, invalidate } = useThree()
   const controls = useCameraSync(selection)
   const cubeMatrix = useMemo(() => new Matrix4(), [])
 
   useEffect(() => {
-    onReady({ models, differenceRange: diff?.range, measurements: lines })
-  }, [diff, lines, models, onReady])
+    onReady({ models })
+  }, [models, onReady])
 
   useEffect(() => () => {
     stages.before.dispose()
     stages.after.dispose()
-    stages.overlay.dispose()
   }, [stages])
 
-  useEffect(() => () => diff?.dispose(), [diff])
   useEffect(() => () => models.dispose(), [models])
 
   useEffect(() => {
@@ -69,31 +59,8 @@ export function ComparisonCanvas({
   }, [gl, onError])
 
   useEffect(() => {
-    if (!showMeasurements || !lines.length) {
-      invalidate()
-      return
-    }
-    const before = createMeasurementLines(models, lines, 'before')
-    const after = createMeasurementLines(models, lines, 'after')
-    const difference = diff && createMeasurementLines(models, lines, 'after')
-    const overlay = createMeasurementLines(models, lines, 'after')
-    stages.before.scene.add(before.mesh)
-    stages.after.scene.add(after.mesh)
-    stages.overlay.scene.add(overlay.mesh)
-    if (difference) diff.scene.add(difference.mesh)
     invalidate()
-    return () => {
-      before.dispose()
-      after.dispose()
-      overlay.dispose()
-      difference?.dispose()
-    }
-  }, [diff, invalidate, lines, models, showMeasurements, stages])
-
-  useEffect(() => {
-    stages.overlay.setOpacity(opacity / 100)
-    invalidate()
-  }, [curtain, diff, invalidate, mode, opacity, stages])
+  }, [curtain, invalidate, mode, stages])
 
   useFrame(({ gl, camera, size }) => {
     if (!(camera instanceof PerspectiveCamera) || size.width < 2 || size.height < 2) return
@@ -124,29 +91,15 @@ export function ComparisonCanvas({
         gl.render(stages.after.scene, camera)
       } else {
         gl.setViewport(0, 0, width, height)
-        if (view === 'curtain') {
-          if (divider > 0) {
-            gl.setScissor(0, 0, divider, height)
-            gl.clear()
-            gl.render(stages.before.scene, camera)
-          }
-          if (divider < width) {
-            gl.setScissor(divider, 0, width - divider, height)
-            gl.clear()
-            gl.render(stages.after.scene, camera)
-          }
-        } else {
-          gl.setScissor(0, 0, width, height)
+        if (divider > 0) {
+          gl.setScissor(0, 0, divider, height)
           gl.clear()
-          if (view === 'difference' && diff) gl.render(diff.scene, camera)
-          else if (view === 'overlay' && opacity === 100) gl.render(stages.after.scene, camera)
-          else {
-            gl.render(stages.before.scene, camera)
-            if (view === 'overlay' && opacity > 0) {
-              gl.clearDepth()
-              gl.render(stages.overlay.scene, camera)
-            }
-          }
+          gl.render(stages.before.scene, camera)
+        }
+        if (divider < width) {
+          gl.setScissor(divider, 0, width - divider, height)
+          gl.clear()
+          gl.render(stages.after.scene, camera)
         }
       }
     } finally {

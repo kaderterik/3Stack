@@ -42,19 +42,23 @@ class MultiViewFitTest(unittest.TestCase):
         torch.set_num_threads(2)
         cls.model = FlameModel.load(MODEL)
 
-    def capture(self):
+    def capture(self, profiles=()):
         model = self.model
         beta = torch.zeros(model.identity.shape[-1])
         beta[:4] = torch.tensor([1.1, -0.75, 0.8, 0.65])
         expression = torch.zeros(3, model.expression.shape[-1])
         expression[:, :2] = torch.tensor([[0.55, 0.15], [-0.60, 0.3], [0.4, -0.6]])
-        angles = torch.tensor([0.0, 0.57, -0.67])
+        angles = torch.tensor([0.0, 0.57, -0.67, *profiles])
+        extra = len(profiles)
+        if extra:
+            expression = torch.cat([expression, expression.new_zeros(extra, expression.shape[1])])
         rotations = exp_rotation(torch.stack([angles*0, angles, angles*0], dim=1))
         neutral = model.anchor_template + torch.einsum("lck,k->lc", model.anchor_identity, beta)
         anchors = neutral[None] + torch.einsum("lck,vk->vlc", model.anchor_expression, expression)
         xy, _ = project(
-            anchors, rotations, torch.tensor([[0.01, -0.015], [0.05, 0.02], [-0.036, -0.02]]),
-            torch.tensor([0.67, 0.57, 0.86]), torch.tensor([1.19, 1.04, 1.55]),
+            anchors, rotations, torch.tensor([[0.01, -0.015], [0.05, 0.02], [-0.036, -0.02], *([[0.0, 0.0]] * extra)]),
+            torch.tensor([0.67, 0.57, 0.86, *([0.76] * extra)]),
+            torch.tensor([1.19, 1.04, 1.55, *([1.3] * extra)]),
         )
         views = []
         for i, angle in enumerate(angles):
@@ -66,7 +70,8 @@ class MultiViewFitTest(unittest.TestCase):
         return views
 
     def test_shared_shape_expression_and_camera_reduce_error(self):
-        result = fit(self.model, self.capture())
+        views = self.capture()
+        result = fit(self.model, views)
         metrics = result["metrics"]
         self.assertEqual(len(result["positions"]), 5023)
         self.assertEqual(len(result["landmarks"]), 118)
@@ -80,6 +85,27 @@ class MultiViewFitTest(unittest.TestCase):
         self.assertEqual(set(quality["noseRegions"]), {"bridge", "dorsum", "tip", "alae"})
         self.assertEqual(len(quality["nosePerView"]), 3)
         self.assertTrue(all(sum(mask) >= 7 for mask in quality["noseVisibility"]))
+        offsets = torch.tensor(result["editing"]["cameraOffsets"])
+        nasal_ids = quality["noseSourceIndices"]
+        rows = [np.flatnonzero(self.model.ids == landmark)[0] for landmark in nasal_ids]
+        cameras = torch.tensor(result["editing"]["rotations"]), offsets[:, :2], offsets[:, 2], torch.tensor(metrics["focal"])
+        predicted, anchor_depth = project(
+            torch.tensor(result["landmarks"])[None, rows].expand(3, -1, -1),
+            *cameras,
+        )
+        surface, surface_depth = project(torch.tensor(result["positions"])[None].expand(3, -1, -1), *cameras)
+        observed = torch.tensor([view.landmarks for view in views])
+        expected_visibility = np.stack([
+            nose_visibility(x.numpy(), z.numpy(), self.model.triangles, u.numpy(), d.numpy())
+            for x, z, u, d in zip(surface, surface_depth, predicted, anchor_depth)
+        ])
+        in_frame = ((observed[:, nasal_ids] > .005) & (observed[:, nasal_ids] < .995)).all(dim=-1).numpy()
+        np.testing.assert_array_equal(quality["noseVisibility"], expected_visibility & in_frame)
+        xy = torch.stack([observed[..., 0] - .5, (.5 - observed[..., 1]) * 1.25], dim=-1)
+        eye_width = (xy[:, 33] - xy[:, 263]).norm(dim=-1)
+        error = ((predicted - xy[:, nasal_ids]) / eye_width[:, None, None]).square().sum(-1)
+        for view, mask, reported in zip(error, quality["noseVisibility"], quality["nosePerView"]):
+            self.assertAlmostEqual(view[mask].mean().sqrt().item(), reported, places=6)
 
     def test_previous_30_percent_nose_failure_is_rejected_by_nose_limits(self):
         views = self.capture()
@@ -99,6 +125,18 @@ class MultiViewFitTest(unittest.TestCase):
         self.assertGreater(error.quality["noseRms"], .27)
         self.assertGreater(max(error.quality["nosePerView"]), .34)
         self.assertIn("burun hizalaması", str(error))
+
+    def test_nose_only_quality_failure_can_be_explicitly_reviewed(self):
+        views = self.capture()
+        limits = QualityLimits(nose=.00001)
+        with self.assertRaises(FitQualityError):
+            fit(self.model, views, limits=limits)
+        result = fit(self.model, views, limits=limits, allow_nose_review=True)
+        self.assertTrue(result["editing"]["requiresReview"])
+        self.assertGreater(result["metrics"]["quality"]["noseRms"], limits.nose)
+        self.assertLess(result["metrics"]["quality"]["faceRms"], limits.overall)
+        with self.assertRaises(FitQualityError):
+            fit(self.model, views, limits=QualityLimits(overall=.00001, nose=.00001), allow_nose_review=True)
 
     def test_cropped_nose_is_not_reported_as_a_low_error_fit(self):
         views = self.capture()
@@ -125,6 +163,22 @@ class MultiViewFitTest(unittest.TestCase):
         front, side, _ = self.capture()
         with self.assertRaisesRegex(ValueError, "karşılıklı"):
             fit(self.model, [front, side, side])
+
+    def test_valid_optional_profiles_contribute_to_shared_geometry(self):
+        for profiles in ((-np.pi / 2,), (np.pi / 2, -np.pi / 2)):
+            with self.subTest(profiles=profiles):
+                views = self.capture(profiles)
+                base = fit(self.model, views[:3])
+                result = fit(self.model, views)
+                self.assertEqual(len(result["views"]), len(views))
+                self.assertEqual(len(result["metrics"]["quality"]["perView"]), 3)
+                self.assertEqual(len(result["metrics"]["quality"]["noseVisibility"]), len(views))
+                self.assertGreater(np.linalg.norm(np.asarray(base["positions"]) - result["positions"]), .0001)
+                row = np.flatnonzero(self.model.ids == 4)[0]
+                for landmark in (195, 5, 4):
+                    views[-1].landmarks[landmark][0] += .01
+                edited = fit(self.model, views)
+                self.assertGreater(np.linalg.norm(np.asarray(result["landmarks"][row]) - edited["landmarks"][row]), .0001)
 
 
 if __name__ == "__main__":

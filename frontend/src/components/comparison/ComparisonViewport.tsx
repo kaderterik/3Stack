@@ -21,8 +21,6 @@ type Props = {
   artifacts: ComparisonArtifacts
   mode: ComparisonMode
   curtain: number
-  opacity: number
-  showMeasurements: boolean
   selection: ComparisonCameraSelection
   viewerState?: ComparisonCanvasState
   error: boolean
@@ -31,13 +29,12 @@ type Props = {
   onError: () => void
   onOrbit: () => void
   onCurtain: (position: number) => void
-  onOpacity: (value: number) => void
   onAngle: (value: CameraAngle) => void
 }
 
 export function ComparisonViewport({
-  data, artifacts, mode, curtain, opacity, showMeasurements, selection, viewerState, error, note,
-  onReady, onError, onOrbit, onCurtain, onOpacity, onAngle,
+  data, artifacts, mode, curtain, selection, viewerState, error, note,
+  onReady, onError, onOrbit, onCurtain, onAngle,
 }: Props) {
   const viewport = useRef<HTMLDivElement>(null)
   const cubes = useRef<(HTMLDivElement | null)[]>([])
@@ -50,9 +47,7 @@ export function ComparisonViewport({
     setSupported(true)
   }, [onError])
 
-  const showAfter = mode === 'side' || mode === 'curtain'
   const split = mode === 'curtain' ? curtain : 50
-  const beforeLabel = mode === 'difference' ? 'FARK HARİTASI' : mode === 'overlay' ? 'ÜST ÜSTE' : 'ÖNCESİ'
 
   return (
     <div ref={viewport} className="compare-viewport" style={{ '--compare-split': `${split}%` } as CSSProperties}>
@@ -62,8 +57,7 @@ export function ComparisonViewport({
             <Canvas frameloop="demand" dpr={[1, 1.5]} gl={{ antialias: true }} camera={camera} aria-label="Senkronize 3D model karşılaştırması">
               <Suspense fallback={null}>
                 <ComparisonCanvas
-                  data={data} artifacts={artifacts} mode={mode} curtain={curtain} opacity={opacity}
-                  showMeasurements={showMeasurements} selection={selection} cubes={cubes}
+                  data={data} artifacts={artifacts} mode={mode} curtain={curtain} selection={selection} cubes={cubes}
                   onReady={onReady} onOrbit={onOrbit} onError={onError}
                 />
               </Suspense>
@@ -76,8 +70,8 @@ export function ComparisonViewport({
           <Box size={26} aria-hidden="true" />{error ? '3D modeller görüntülenemedi.' : '3D modeller yükleniyor…'}
         </div>
       )}
-      <span className="compare-badge compare-badge--before">{beforeLabel}</span>
-      {showAfter && split < 94 && <span className="compare-badge compare-badge--after">SONRASI</span>}
+      <span className="compare-badge compare-badge--before">ÖNCESİ</span>
+      {split < 94 && <span className="compare-badge compare-badge--after">SONRASI</span>}
       {viewerState && !error && [0, ...(mode === 'side' ? [1] : [])].map((index) => (
         <button
           type="button" key={index} className={`compare-gizmo compare-gizmo--${index}`}
@@ -97,12 +91,6 @@ export function ComparisonViewport({
       ))}
       {mode === 'side' && <div className="compare-split-line" />}
       {mode === 'curtain' && <CurtainView value={curtain} onValue={onCurtain} viewport={viewport} />}
-      {mode === 'overlay' && (
-        <label className="compare-opacity">
-          <span>Saydamlık <output>%{opacity}</output></span>
-          <input aria-label="Saydamlık" type="range" min="0" max="100" value={opacity} onChange={(event) => onOpacity(Number(event.currentTarget.value))} />
-        </label>
-      )}
       {note && <p className="compare-viewport-note" role="status">{note}</p>}
     </div>
   )

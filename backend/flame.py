@@ -157,7 +157,7 @@ def check_quality(quality, limits):
         )
 
 
-def fit(model: FlameModel, views, *, limits=QualityLimits(), nose_weight=REFINE_NOSE_WEIGHT):
+def fit(model: FlameModel, views, *, limits=QualityLimits(), nose_weight=REFINE_NOSE_WEIGHT, allow_nose_review=False):
     image = tensor([photo.landmarks for photo in views])
     aspect = tensor([photo.height / photo.width for photo in views])
     xy = torch.stack([image[:, :, 0] - 0.5, (0.5 - image[:, :, 1]) * aspect[:, None]], dim=-1)
@@ -166,8 +166,16 @@ def fit(model: FlameModel, views, *, limits=QualityLimits(), nose_weight=REFINE_
     reference_rotations = torch.stack([quaternion_to_rotation(tensor(photo.rotation)) for photo in views])
     yaw = torch.atan2(reference_rotations[:, 0, 2], reference_rotations[:, 2, 2])
     if (abs(float(yaw[0])) > 0.40 or yaw[1] * yaw[2] >= 0
-        or torch.any((yaw[1:].abs() < 0.30) | (yaw[1:].abs() > 1.23))):
+        or torch.any((yaw[1:3].abs() < 0.30) | (yaw[1:3].abs() > 1.23))):
         raise FitQualityError("photo_angles", "Önden ve karşılıklı iki çapraz açıdan fotoğraf gerekiyor.")
+    profile_yaw = yaw[3:]
+    if (torch.any((profile_yaw.abs() < 1.13) | (profile_yaw.abs() > 1.93))
+        or (len(profile_yaw) == 2 and profile_yaw[0] * profile_yaw[1] >= 0)):
+        raise FitQualityError("profile_angles", "İsteğe bağlı profiller yaklaşık 90° ve karşılıklı açılardan olmalı.")
+    if len(views) > 3:
+        # The distance between the eyes is foreshortened at 90°.
+        height = torch.linalg.vector_norm(xy[:, 10] - xy[:, 152], dim=-1)
+        eye_width[3:] = (height[3:] * eye_width[0] / height[0].clamp_min(.10)).clamp_min(.075)
 
     weights = torch.ones_like(target[:, :, 0])
     nose = torch.from_numpy(np.isin(model.ids, NOSE))
@@ -187,13 +195,20 @@ def fit(model: FlameModel, views, *, limits=QualityLimits(), nose_weight=REFINE_
     in_frame = ((image[:, model.ids, :] > 0.005) & (image[:, model.ids, :] < 0.995)).all(dim=-1)
     training_weights = weights * in_frame
     nose_ids = model.ids[nose.numpy()]
-    visible_nose = in_frame[:, nose].clone()
+    in_frame_nose = in_frame[:, nose]
+    in_frame_nose[3:] &= side[3:, nose] < .006
+    visible_nose = in_frame_nose
     region_masks = {name: torch.from_numpy(np.isin(nose_ids, ids)) for name, ids in NOSE_REGIONS.items()}
 
     rotated = torch.einsum("vij,lj->vli", reference_rotations, model.anchor_template[:105])[:, :, :2]
     observed = target[:, :105]
     camera_mask = in_frame[:, :105]
-    if (camera_mask.sum(dim=1) < 70).any():
+    if len(views) > 3:
+        # Far-side landmarks in full profile can be inferred by the detector.
+        camera_mask = camera_mask.clone()
+        camera_mask[3:] &= side[3:, :105] < .006
+        training_weights[3:] *= side[3:] < .006
+    if (camera_mask[:3].sum(dim=1) < 70).any() or (camera_mask[3:].sum(dim=1) < 22).any():
         raise FitQualityError("face_coverage", "Yüz noktalarının bir bölümü kadraj dışında. Yüzün tamamını kadraja alın.")
     p_center = weighted_mean(rotated.transpose(1, 2), camera_mask[:, None, :])
     u_center = weighted_mean(observed.transpose(1, 2), camera_mask[:, None, :])
@@ -232,40 +247,49 @@ def fit(model: FlameModel, views, *, limits=QualityLimits(), nose_weight=REFINE_
             "perView": (squared * legacy_weights).sum(dim=1).sqrt().tolist(),
         }
 
-    def trusted_nose(cameras):
-        shared = model.template + torch.einsum("nck,k->nc", model.identity, beta)
-        surface = shared[None] + torch.einsum("nck,vk->vnc", model.expression, expression)
-        landmarks = torch.einsum("lv,ilvc->ilc", model.anchor_weights[nose], surface[:, model.anchor_vertices[nose]])
+    def visible_anchors(cameras, surface, subset):
+        landmarks = torch.einsum("lv,ilvc->ilc", model.anchor_weights[subset], surface[:, model.anchor_vertices[subset]])
         mesh_xy, mesh_z = project(surface, *cameras)
         anchor_xy, anchor_z = project(landmarks, *cameras)
-        return visible_nose & torch.from_numpy(np.stack([
+        return torch.from_numpy(np.stack([
             nose_visibility(p.numpy(), z.numpy(), model.triangles, a.numpy(), d.numpy())
             for p, z, a, d in zip(mesh_xy, mesh_z, anchor_xy, anchor_z)
         ]))
+
+    def trusted_nose(cameras, surface):
+        return in_frame_nose & visible_anchors(cameras, surface, nose)
+
+    def photo_surfaces():
+        shared = model.template + torch.einsum("nck,k->nc", model.identity, beta)
+        return shared[None] + torch.einsum("nck,vk->vnc", model.expression, expression)
 
     def require_nose_coverage():
         enough = visible_nose.sum(dim=1) >= MIN_NOSE_POINTS
         center = region_masks["bridge"] | region_masks["dorsum"] | torch.from_numpy(nose_ids == 4)
         enough &= visible_nose[:, center].sum(dim=1) >= 4
-        if not enough.all():
-            bad = ", ".join(name for name, ok in zip(VIEW_NAMES, enough) if not ok)
+        if not enough[:3].all():
+            bad = ", ".join(name for name, ok in zip(VIEW_NAMES, enough[:3]) if not ok)
             raise FitQualityError(
                 "nose_coverage",
                 f"Burun noktaları yeterince görünmüyor ({bad}). Burnun tamamı kadrajda ve açıkta olmalı.",
             )
-        if any(not (visible_nose & region).any() for region in region_masks.values()):
+        if any(not (visible_nose[:3] & region).any() for region in region_masks.values()):
             raise FitQualityError("nose_coverage", "Burun bölgeleri yeterince görünmüyor. Burnun tamamını açıkta bırakın.")
 
     def loss():
         residual, _ = evaluate()
         # Pseudo-Huber downweights unstable edge landmarks and missed eye contours.
         robust = 0.065**2 * ((1 + residual.square().sum(dim=-1) / 0.065**2).sqrt() - 1)
-        reprojection = weighted_mean(robust, training_weights).mean()
+        reprojection = view_mean(weighted_mean(robust, training_weights))
         shape_prior = 0.0019 * beta.square().mean()
         expression_prior = 0.0045 * expression.square().mean()
         camera_prior = 0.0013 * angles.square().mean() + 0.0025 * log_focal.square().mean()
         camera_prior += 0.0009 * log_distance.square().mean() + 0.001 * translation.square().mean()
         return reprojection + shape_prior + expression_prior + camera_prior
+
+    def view_mean(values):
+        # Keep the three validated core views dominant when profiles are supplied.
+        return (values[:3].sum() + .35 * values[3:].sum()) / (3 + .35 * len(values[3:]))
 
     camera_parameters = [angles, translation, log_distance, log_focal]
     params = [beta, expression, *camera_parameters]
@@ -284,11 +308,15 @@ def fit(model: FlameModel, views, *, limits=QualityLimits(), nose_weight=REFINE_
             with torch.no_grad():
                 camera_only = statistics()
                 _, cameras = evaluate()
-                visible_nose = trusted_nose(cameras)
+                surface = photo_surfaces()
+                visible_nose = trusted_nose(cameras, surface)
+                if len(views) > 3:
+                    profile_cameras = tuple(parameter[3:] for parameter in cameras)
+                    training_weights[3:] *= visible_anchors(profile_cameras, surface[3:], slice(None))
                 require_nose_coverage()
                 face_weights = training_weights[:, ~nose]
                 # Give each view equal total nasal weight, regardless of the number of visible points.
-                nasal_weights = visible_nose / visible_nose.sum(dim=1, keepdim=True)
+                nasal_weights = visible_nose / visible_nose.sum(dim=1, keepdim=True).clamp_min(1)
                 training_weights[:, nose] = nasal_weights * BASE_NOSE_WEIGHT * int(nose.sum())
                 training_weights[:, nose] *= face_weights.sum(dim=1, keepdim=True) / face_weights.sum(dim=1).mean()
 
@@ -303,9 +331,11 @@ def fit(model: FlameModel, views, *, limits=QualityLimits(), nose_weight=REFINE_
     optimizer.step(closure)
     with torch.no_grad():
         coarse_beta = beta.detach().clone()
-        coarse_residual, _ = evaluate()
+        coarse_residual, cameras = evaluate()
+        visible_nose = trusted_nose(cameras, photo_surfaces())
+        require_nose_coverage()
         coarse_face = weighted_mean(coarse_residual[:, ~nose].square().sum(dim=-1), face_weights).sqrt()
-        coarse_nose = weighted_mean(coarse_residual[:, nose].square().sum(dim=-1), visible_nose).mean()
+        coarse_nose = view_mean(weighted_mean(coarse_residual[:, nose].square().sum(dim=-1), visible_nose))
 
     # Refine identity only. Holding cameras and expressions fixed prevents either from absorbing nasal errors.
     refine = torch.optim.LBFGS([beta], max_iter=45, line_search_fn="strong_wolfe")
@@ -314,8 +344,8 @@ def fit(model: FlameModel, views, *, limits=QualityLimits(), nose_weight=REFINE_
         refine.zero_grad()
         residual, _ = evaluate()
         robust = 0.035**2 * ((1 + residual.square().sum(dim=-1) / 0.035**2).sqrt() - 1)
-        face_loss = weighted_mean(robust[:, ~nose], face_weights).mean()
-        nasal_loss = weighted_mean(robust[:, nose], visible_nose).mean()
+        face_loss = view_mean(weighted_mean(robust[:, ~nose], face_weights))
+        nasal_loss = view_mean(weighted_mean(robust[:, nose], visible_nose))
         delta = torch.einsum("lck,k->lc", model.anchor_identity[~nose], beta - coarse_beta)
         other_features = delta.square().sum(dim=-1).mean() / 0.09**2
         score = face_loss + nose_weight * (len(NOSE) / 105) * nasal_loss + 0.20 * other_features + 0.0019 * beta.square().mean()
@@ -332,8 +362,8 @@ def fit(model: FlameModel, views, *, limits=QualityLimits(), nose_weight=REFINE_
             residual, _ = evaluate()
             squared = residual.square().sum(dim=-1)
             face = weighted_mean(squared[:, ~nose], face_weights).sqrt()
-            nasal = weighted_mean(squared[:, nose], visible_nose).mean()
-            if (face <= coarse_face + 0.0015).all() and face.mean() <= coarse_face.mean() + 0.00075 and nasal < best_nose:
+            nasal = view_mean(weighted_mean(squared[:, nose], visible_nose))
+            if (face[:3] <= coarse_face[:3] + 0.0015).all() and face[:3].mean() <= coarse_face[:3].mean() + 0.00075 and nasal < best_nose:
                 best_nose = nasal
                 chosen_beta = beta.detach().clone()
         beta.copy_(chosen_beta)
@@ -341,37 +371,56 @@ def fit(model: FlameModel, views, *, limits=QualityLimits(), nose_weight=REFINE_
         residual, cameras = evaluate()
         squared = residual.square().sum(dim=-1)
         face_mse = weighted_mean(squared[:, ~nose], face_weights)
-        nose_mse = weighted_mean(squared[:, nose], visible_nose)
+        # Score the nose that will actually ship in the neutral GLB. The per-photo
+        # expression used for fitting/texture can otherwise hide a neutral mismatch.
+        head = model.template + torch.einsum("nck,k->nc", model.identity, beta)
+        landmarks = torch.einsum("lv,lvc->lc", model.anchor_weights, head[model.anchor_vertices])
+        neutral_surface = head[None].expand(len(views), -1, -1)
+        visible_nose = trusted_nose(cameras, neutral_surface)
+        require_nose_coverage()
+        neutral_nose, _ = project(landmarks[None, nose].expand(len(views), -1, -1), *cameras)
+        nasal_squared = ((neutral_nose - target[:, nose]) / eye_width[:, None, None]).square().sum(dim=-1)
+        nose_mse = weighted_mean(nasal_squared, visible_nose)
+        # Keep the general fit metric comparable with prior runs. Nose acceptance is separate.
         fit_mse = weighted_mean(squared, training_weights)
         region_rms = {}
         for name, region in region_masks.items():
             mask = visible_nose & region
-            region_rms[name] = float(weighted_mean(squared[:, nose], mask)[mask.any(dim=1)].mean().sqrt())
+            region_rms[name] = float(weighted_mean(nasal_squared, mask)[mask.any(dim=1)].mean().sqrt())
         quality = {
-            "rms": float(fit_mse.mean().sqrt()), "perView": fit_mse.sqrt().tolist(),
-            "faceRms": float(face_mse.mean().sqrt()), "facePerView": face_mse.sqrt().tolist(),
-            "noseRms": float(nose_mse.mean().sqrt()), "nosePerView": nose_mse.sqrt().tolist(),
+            "rms": float(fit_mse[:3].mean().sqrt()), "perView": fit_mse[:3].sqrt().tolist(),
+            "faceRms": float(face_mse[:3].mean().sqrt()), "facePerView": face_mse[:3].sqrt().tolist(),
+            "noseRms": float(nose_mse[:3].mean().sqrt()), "nosePerView": nose_mse[:3].sqrt().tolist(),
             "noseRegions": region_rms,
             "noseSourceIndices": nose_ids.tolist(), "noseVisibility": visible_nose.tolist(),
             "limits": asdict(limits), "noseWeight": nose_weight,
         }
         # Keeping the exported expression neutral lets simulation start with the shared anatomy.
-        head = model.template + torch.einsum("nck,k->nc", model.identity, beta)
         per_image = head[None, :, :] + torch.einsum("nck,vk->vnc", model.expression, expression)
         coordinates, depth = project(per_image, *cameras)
         sample_uv = torch.stack([coordinates[:, :, 0] + 0.5, 0.5 - coordinates[:, :, 1] / aspect[:, None], depth], dim=-1)
         per_view_anchors = torch.einsum("lv,ilvc->ilc", model.anchor_weights, per_image[:, model.anchor_vertices])
         anchor_uv, _ = project(per_view_anchors, *cameras)
         anchor_uv = torch.stack([anchor_uv[:, :, 0] + 0.5, 0.5 - anchor_uv[:, :, 1] / aspect[:, None]], dim=-1)
-        landmarks = torch.einsum("lv,lvc->lc", model.anchor_weights, head[model.anchor_vertices])
         if not torch.isfinite(head).all() or not torch.isfinite(sample_uv).all():
             raise FitQualityError("fit_quality", "Fotoğraflar ortak FLAME geometrisine güvenilir biçimde hizalanamadı.")
-        check_quality(quality, limits)
+        review = False
+        try:
+            check_quality(quality, limits)
+        except FitQualityError:
+            face_accepted = quality["faceRms"] <= limits.overall and all(v <= limits.view for v in quality["facePerView"])
+            nose_rejected = quality["noseRms"] > limits.nose or any(v > limits.view_nose for v in quality["nosePerView"])
+            if not (allow_nose_review and face_accepted and nose_rejected):
+                raise
+            review = True
         return {
             "positions": head.tolist(), "triangles": model.triangles.reshape(-1).tolist(),
             "landmarks": landmarks.tolist(), "sourceIndices": model.ids.tolist(),
             "views": sample_uv.tolist(),
             "anchorUV": anchor_uv[:, :105].tolist(),
+            "editing": {"rotations": cameras[0].tolist(), "anchorVertices": model.anchor_vertices.tolist(),
+                        "anchorWeights": model.anchor_weights.tolist(), "requiresReview": review,
+                        "cameraOffsets": torch.cat([cameras[1], cameras[2][:, None]], dim=1).tolist()},
             "metrics": {"initial": initial, "cameraOnly": camera_only, "optimized": metrics, "quality": quality,
                         "shapeL2": float(beta.norm()), "expressionL2": expression.norm(dim=1).tolist(),
                         "focal": cameras[3].tolist(), "distance": cameras[2].tolist()},

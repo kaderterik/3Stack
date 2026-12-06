@@ -13,7 +13,7 @@ export function useComparison(data: ComparisonData | null, service?: ComparisonS
     service.readArtifacts(data, signal).then((value) => {
       if (!signal.aborted) setResponse({ data, value })
     }).catch(() => {
-      if (!signal.aborted) setResponse({ data, error: 'Ölçüm ve fark verileri alınamadı.' })
+      if (!signal.aborted) setResponse({ data, error: 'Model hizalama verileri alınamadı.' })
     })
     return () => controller.abort()
   }, [data, service])
@@ -23,8 +23,6 @@ export function useComparison(data: ComparisonData | null, service?: ComparisonS
   return {
     artifacts: {
       alignment: current?.value?.alignment ?? embedded?.alignment,
-      difference: current?.value?.difference ?? embedded?.difference,
-      measurements: current?.value?.measurements ?? embedded?.measurements,
     },
     error: current?.error,
   }

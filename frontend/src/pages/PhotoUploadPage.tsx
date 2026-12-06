@@ -21,6 +21,7 @@ export function PhotoUploadPage({ api = photoApi, local = false }: { api?: Photo
   const { front, rightOblique, leftOblique, rightProfile, leftProfile, video, beginReconstruction } = usePatientSession()
   const canCreateModel = (!useLocalReconstruction || flame === 'ready')
     && [front, rightOblique, leftOblique].every(({ file, validating, error }) => file && !validating && !error)
+    && ![rightProfile, leftProfile].some(({ validating }) => validating)
 
   useEffect(() => {
     if (!useLocalReconstruction) return
@@ -70,7 +71,7 @@ export function PhotoUploadPage({ api = photoApi, local = false }: { api?: Photo
           </section>
 
           <aside className="side-panel flex min-w-0 flex-col">
-            {(!local || demo) && <OptionalUploads rightProfile={rightProfile} leftProfile={leftProfile} video={video} />}
+            <OptionalUploads rightProfile={rightProfile} leftProfile={leftProfile} video={useLocalReconstruction ? undefined : video} />
             <SystemInfo api={api} demo={demo} flame={useLocalReconstruction ? flame : undefined} />
             <div className="model-action">
               <button

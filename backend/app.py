@@ -4,7 +4,7 @@ from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -45,7 +45,7 @@ class View(BaseModel):
 
 
 class FitRequest(BaseModel):
-    views: tuple[View, View, View]
+    views: Annotated[list[View], Field(min_length=3, max_length=5)]
 
 
 @lru_cache(maxsize=1)
@@ -63,12 +63,12 @@ def health():
 
 
 @app.post("/api/reconstruction/flame/fit")
-def fit_flame(data: FitRequest):
+def fit_flame(data: FitRequest, x_flame_nose_review: Annotated[str | None, Header()] = None):
     model = get_model()
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "Model servisi meşgul. Biraz sonra tekrar deneyin.")
     try:
-        return fit(model, data.views, limits=QUALITY_LIMITS)
+        return fit(model, data.views, limits=QUALITY_LIMITS, allow_nose_review=x_flame_nose_review == "1")
     except FitQualityError as error:
         raise HTTPException(422, {"code": error.code, "message": str(error), "quality": error.quality}) from error
     except ValueError as error:

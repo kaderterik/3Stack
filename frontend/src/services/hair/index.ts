@@ -49,10 +49,11 @@ function hairMaterial(geometry: BufferGeometry, observations: Awaited<ReturnType
   return { material, median }
 }
 
-/** Opt-in CPU experiment. The supplied FLAME positions, topology and UVs are read-only. */
+/** Builds a separate, mask-guided mesh. The supplied FLAME geometry is read-only. */
 export async function reconstructAvatarHair(fit: FlameFit, head: BufferGeometry, photos: readonly FacePhoto[], signal: AbortSignal) {
   const start = performance.now()
   const observations = await observeHair(photos, fit, signal)
+  if (observations.observations.length < 2) return null
   const analysisMs = performance.now() - start
   const volume = await fitHairVolume(observations.scalp, observations.observations, fit, head, signal)
   try {
@@ -60,7 +61,7 @@ export async function reconstructAvatarHair(fit: FlameFit, head: BufferGeometry,
     const checks = checkHairGeometry(volume.geometry, head)
     const silhouettes = compareHairSilhouettes(volume.geometry, observations.observations)
     const descriptions = observations.observations.map(view => view.description)
-    const partProxy = descriptions[0].hairlinePartProxy
+    const partProxy = observations.observations.find(view => view.index === 0)?.description.hairlinePartProxy ?? null
     const { material, median } = hairMaterial(volume.geometry, observations, partProxy)
     const hair = new Mesh(volume.geometry, material)
     hair.name = hairMeshName
@@ -71,7 +72,7 @@ export async function reconstructAvatarHair(fit: FlameFit, head: BufferGeometry,
         Object.values(hair.geometry.attributes).reduce((sum, a) => sum + a.array.byteLength, 0) + hair.geometry.getIndex()!.array.byteLength,
       voxelVolumeInModelUnitsCubed: volume.voxelVolume, gridCells: volume.gridCells,
       cameraRmsPx: observations.observations.map(view => view.camera.rmsPx),
-      hairColorSrgb: median, observedLengthInFaceHeights: volume.observedReach, lengthClass: volume.length,
+      hairColorSrgb: median, observedLengthInFaceHeights: volume.observedReach, style: volume.style,
       partProxy: partProxy === null ? 'undetermined' : Math.abs(partProxy) < 0.09 ? 'center-like' : partProxy < 0 ? 'image-left' : 'image-right',
       observed: descriptions, checks, meanSilhouetteIou: score,
       perViewSilhouette: silhouettes.map(({ iou, precision, recall }) => ({ iou, precision, recall })),
@@ -80,14 +81,21 @@ export async function reconstructAvatarHair(fit: FlameFit, head: BufferGeometry,
         && score >= 0.66 && silhouettes.every(view => view.iou >= 0.53),
     }
     hair.userData = {
-role: 'avatar-hair', reconstruction: 'experimental silhouette-constrained parametric estimate',
-      observedViews: ['front', 'rightOblique', 'leftOblique'], unseenGeometry: 'inferred', metrics
-}
+      role: 'avatar-hair', reconstruction: 'silhouette-constrained parametric estimate',
+      observedViews: observations.observations.map(({ index }) => ['front', 'rightOblique', 'leftOblique'][index]),
+      unseenGeometry: 'inferred', metrics,
+    }
     return { hair, metrics, silhouettes }
   } catch (error) {
     volume.geometry.dispose()
     throw error
   }
+}
+
+export function disposeAvatarHair(hair: Mesh<BufferGeometry, MeshStandardMaterial>) {
+  hair.geometry.dispose()
+  hair.material.normalMap?.dispose()
+  hair.material.dispose()
 }
 
 export function setAvatarHairVisible(root: import('three').Object3D, visible: boolean) {

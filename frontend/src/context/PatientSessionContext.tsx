@@ -1,11 +1,14 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { usePhotoUpload, type MediaUpload } from '../hooks/usePhotoUpload'
 import { useEditHistory } from '../hooks/useEditHistory'
 import { useReconstruction } from '../hooks/useReconstruction'
 import type { ReconstructionService } from '../services/reconstructionService'
 import type { ModelInput } from '../types/photo'
 import type { HeadModel, ReconstructionJob, ReconstructionRequest } from '../types/reconstruction'
+import type { NoseCorrection } from '../services/personalNose'
 import type { ComparisonData, SimulationSession } from '../types/simulation'
+
+type PersonalHead = { model: HeadModel; values: NoseCorrection }
 
 type PatientSession = {
   front: MediaUpload
@@ -17,6 +20,8 @@ type PatientSession = {
   reconstruction: ReconstructionRequest | null
   reconstructionJob: ReconstructionJob
   beginReconstruction: (input: ModelInput) => void
+  personalHead: PersonalHead | null
+  savePersonalHead: (head: PersonalHead | null) => void
   simulation: SimulationSession | null
   beginSimulation: (originalModel: HeadModel) => void
   edits: ReturnType<typeof useEditHistory>
@@ -39,15 +44,24 @@ export function PatientSessionProvider({ children, reconstructionService }: {
   const video = usePhotoUpload('video')
   const [reconstruction, setReconstruction] = useState<ReconstructionRequest | null>(null)
   const reconstructionJob = useReconstruction(reconstruction, reconstructionService)
+  const [personalHead, setPersonalHead] = useState<PersonalHead | null>(null)
   const [simulation, setSimulation] = useState<SimulationSession | null>(null)
   const [comparison, setComparison] = useState<ComparisonData | null>(null)
   const edits = useEditHistory(simulation?.id ?? '')
   const demoEdits = useEditHistory('studio-demo')
 
-  function beginReconstruction(input: ModelInput) {
-    setReconstruction({ id: crypto.randomUUID(), input })
+  const personalUrl = personalHead?.model.url
+  useEffect(() => () => { if (personalUrl) URL.revokeObjectURL(personalUrl) }, [personalUrl])
+
+  function savePersonalHead(head: PersonalHead | null) {
+    setPersonalHead(head)
     setSimulation(null)
     setComparison(null)
+  }
+
+  function beginReconstruction(input: ModelInput) {
+    setReconstruction({ id: crypto.randomUUID(), input })
+    savePersonalHead(null)
   }
 
   function beginSimulation(originalModel: HeadModel) {
@@ -56,14 +70,20 @@ export function PatientSessionProvider({ children, reconstructionService }: {
       id: `${reconstruction.id}:${originalModel.simulation?.modelId ?? originalModel.url}`,
       patientId: originalModel.simulation?.patientId ?? reconstruction.id.slice(0, 8).toUpperCase(),
       originalModel,
-      photos: reconstruction.input.photos,
+      photos: {
+        ...reconstruction.input.photos,
+        rightProfile: reconstructionJob.flameDraft?.photos.some(photo => photo.view === 'rightProfile')
+          ? reconstruction.input.optional.rightProfile ?? undefined : undefined,
+        leftProfile: reconstructionJob.flameDraft?.photos.some(photo => photo.view === 'leftProfile')
+          ? reconstruction.input.optional.leftProfile ?? undefined : undefined,
+      },
     })
   }
 
   return (
     <PatientSessionContext.Provider value={{
       front, rightOblique, leftOblique, rightProfile, leftProfile, video, reconstruction, reconstructionJob, beginReconstruction,
-      simulation, beginSimulation, edits, demoEdits, comparison, saveComparison: setComparison,
+      personalHead, savePersonalHead, simulation, beginSimulation, edits, demoEdits, comparison, saveComparison: setComparison,
     }}>
       {children}
     </PatientSessionContext.Provider>

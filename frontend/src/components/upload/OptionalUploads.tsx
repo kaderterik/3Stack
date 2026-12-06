@@ -1,7 +1,7 @@
 import type { MediaUpload } from '../../hooks/usePhotoUpload'
 import { FileDropzone } from './FileDropzone'
 
-type Props = { rightProfile: MediaUpload; leftProfile: MediaUpload; video: MediaUpload }
+type Props = { rightProfile: MediaUpload; leftProfile: MediaUpload; video?: MediaUpload }
 
 const rightTitle = 'Sağ Profil (90°)'
 const leftTitle = 'Sol Profil (90°)'
@@ -22,13 +22,13 @@ export function OptionalUploads({ rightProfile, leftProfile, video }: Props) {
             <FileDropzone variant="profile" label={leftTitle} upload={leftProfile} />
           </div>
         </div>
-        <div className="optional-video">
+        {video && <div className="optional-video">
           <h3>
             <span className="label-full">{videoTitle}</span>
             <span className="label-compact" aria-hidden="true">Baş Döndürme (5-10 sn)</span>
           </h3>
           <FileDropzone variant="video" label={videoTitle} upload={video} />
-        </div>
+        </div>}
       </div>
     </section>
   )

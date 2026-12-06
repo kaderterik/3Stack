@@ -213,3 +213,82 @@
     line-height: 13px;
   }
 }
+
+.personal-nose {
+  margin-top: 14px;
+}
+
+.personal-nose summary {
+  cursor: pointer;
+}
+
+.personal-nose-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  padding: var(--rec-inner-gutter);
+  gap: 18px;
+}
+
+.personal-nose-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.personal-nose-actions [aria-pressed="true"] {
+  border-color: var(--rec-accent);
+}
+
+.personal-nose-photo {
+  position: relative;
+  max-width: 440px;
+}
+
+.personal-nose-photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.personal-nose-photo svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.personal-nose-controls label {
+  display: grid;
+  grid-template-columns: minmax(8em, 1fr) minmax(4em, 1fr) 3em;
+  gap: 8px;
+  align-items: center;
+  margin-block: 8px;
+}
+
+.personal-nose-controls input {
+  min-width: 0;
+}
+
+.personal-nose-point {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.personal-nose-point select {
+  color: var(--text);
+  background: #252e3e;
+  border-radius: 6px;
+  padding: 5px;
+}
+
+@media (max-width: 750px) {
+  .personal-nose-body {
+    grid-template-columns: 1fr;
+  }
+}

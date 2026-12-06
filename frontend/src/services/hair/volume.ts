@@ -14,15 +14,18 @@ type Grid = {
   nz: number
 }
 type Scalp = ReturnType<typeof fitScalp>
-type HairLength = 'short' | 'medium' | 'long'
+export type HairStyle = 'short' | 'medium' | 'long-straight' | 'long-wavy' | 'tied'
 const offset = (grid: Grid, x: number, y: number, z: number) => (z * grid.ny + y) * grid.nx + x
 const dimensions = (grid: Grid) => grid.nx * grid.ny * grid.nz
 
-function scalpPrior(scalp: Scalp, length: HairLength, reach: number, sideBias: number, part: number | null, chin: number, brow: number) {
+function scalpPrior(scalp: Scalp, style: HairStyle, reach: number, sideBias: number, part: number | null, chin: number, brow: number) {
   const { center, radii, crown } = scalp
-  const bottom = length === 'short' ? center.y - radii.y * 0.45 : chin - reach
-  const width = radii.x * (length === 'short' ? 1.31 : 1.58)
-  const depth = radii.z * (length === 'short' ? 1.33 : 1.52)
+  const long = style === 'long-straight' || style === 'long-wavy'
+  const short = style === 'short'
+  const tied = style === 'tied'
+  const bottom = short ? center.y - radii.y * .55 : tied ? chin - radii.y * .16 : chin - reach
+  const width = radii.x * (short ? 1.31 : 1.58)
+  const depth = radii.z * (tied ? 1.90 : short ? 1.33 : 1.52)
   const scalpMin = new Vector3(center.x - width, bottom - 0.012, center.z - depth)
   const scalpMax = new Vector3(center.x + width, crown + radii.y * 0.42, center.z + depth)
   function field(x: number, y: number, z: number) {
@@ -31,19 +34,22 @@ function scalpPrior(scalp: Scalp, length: HairLength, reach: number, sideBias: n
     const rise = (y - center.y) / radii.y
     const angle = Math.atan2(lateral, rear)
     const partShift = (part ?? 0) * 0.8
+    const wave = style === 'long-wavy' ? .07 * Math.sin(15 * rise + 2 * angle) : 0
     const locks = 0.030 * Math.cos(9 * (angle - partShift) + 7 * rise) + 0.013 * Math.cos(17 * angle - 5 * rise)
     const cap = (1 - Math.sqrt((lateral / 1.27) ** 2 + (rise / 1.36) ** 2 + (rear / 1.29) ** 2) + locks) * radii.x
     const capFloor = center.y - radii.y * (0.48 - 0.58 * clamp(rear, 0, 1))
     const capField = Math.min(cap, y - capFloor)
     const endFade = clamp((y - bottom) / 0.085, 0, 1)
     const rootSpread = 0.70 + 0.30 * clamp((center.y + radii.y * 0.48 - y) / (radii.y * 0.72), 0, 1)
-    const drapeDepth = length === 'long' ? 1.34 : 1.22
-    const drape = (1 - Math.hypot((lateral - sideBias * 0.22) / ((0.93 + 0.56 * endFade) * rootSpread),
+    const drapeDepth = long ? 1.34 : 1.22
+    const drape = (1 - Math.hypot((lateral - sideBias * 0.22 - wave) / ((0.93 + 0.56 * endFade) * rootSpread),
       (rear + 0.34) / (drapeDepth * (0.45 + 0.55 * endFade) * rootSpread)) + locks) * radii.x
     const tipHeight = bottom + (0.012 + 0.026 * Math.max(0, 1 - Math.abs(lateral))) * (1 + 0.45 * Math.sin(5 * angle + partShift))
     const drapeField = Math.min(drape, y - tipHeight, center.y + radii.y * 0.48 - y)
     const joined = Math.max(capField, drapeField) + Math.max(0, 0.024 - Math.abs(capField - drapeField)) ** 2 / 0.096
-    const volume = length === 'short' ? capField : joined
+    const bun = (1 - Math.sqrt((lateral / .53) ** 2 + ((y - chin - radii.y * .25) / (radii.y * .43)) ** 2
+      + ((rear + 1.11) / .64) ** 2) + locks) * radii.x
+    const volume = short ? capField : tied ? Math.max(capField, bun, Math.min(drapeField, (-.36 - rear) * radii.z)) : joined
     // Near the central face, preserve the forehead, eye line and nose in model space.
     const centralFront = z - (center.z + radii.z * 0.21)
     const centralWidth = (0.70 - Math.abs(lateral)) * radii.x
@@ -238,16 +244,19 @@ function imageScore(view: HairObservation, point: Float64Array) {
 export async function fitHairVolume(
   scalp: Scalp, views: HairObservation[], fit: FlameFit, head: BufferGeometry, signal: AbortSignal,
 ) {
-  const front = views[0].description
-  const observedReach = Math.max(front.visibleLength, ...views.slice(1).map(v => Math.min(v.description.visibleLength, front.visibleLength + 0.20)))
-  const length: HairLength = observedReach < -0.25 ? 'short' : observedReach < 0.61 ? 'medium' : 'long'
+  const front = (views.find(view => view.index === 0) ?? views[0]).description
+  const observedReach = Math.max(front.visibleLength, ...views.map(v => Math.min(v.description.visibleLength, front.visibleLength + 0.20)))
+  const tied = observedReach < .25 && views.filter(v => v.index > 0 && v.description.napeOutsideHead >= .045).length === 2
+  const wavy = views.filter(v => (v.description.outlineBend ?? 0) >= .030).length >= 2
+  const style: HairStyle = tied ? 'tied' : observedReach < -.25 ? 'short'
+    : observedReach < .61 ? 'medium' : wavy ? 'long-wavy' : 'long-straight'
   const ids = new Map(fit.sourceIndices.map((id, index) => [id, fit.landmarks[index]]))
   const chin = ids.get(152)?.[1] ?? scalp.center.y - 0.145
   const brow = ids.get(9)?.[1] ?? ((ids.get(70)?.[1] ?? 0.035) + (ids.get(300)?.[1] ?? 0.035)) / 2
   const faceHeight = scalp.crown - scalp.radii.y * 0.26 - chin
   const sideBias = front.sideFractions[1] - front.sideFractions[0]
   const reach = clamp(observedReach * faceHeight + 0.025, -0.01, 0.175)
-  const prior = scalpPrior(scalp, length, reach, sideBias, front.hairlinePartProxy, chin, brow)
+  const prior = scalpPrior(scalp, style, reach, sideBias, front.hairlinePartProxy, chin, brow)
   const step = 0.0054
   const origin = prior.scalpMin.clone().addScalar(-step * 3)
   const extent = prior.scalpMax.clone().sub(origin).addScalar(step * 3)
@@ -298,7 +307,7 @@ export async function fitHairVolume(
   const occupied = keepScalpComponent(grid, smooth, scalp.crown)
   const geometry = extractSurface(grid, smooth)
   return {
-    geometry, length, observedReach,
+    geometry, style, observedReach,
     voxelVolume: occupied * step ** 3, gridCells: values.length,
     scalarBytes: values.byteLength + smooth.byteLength + solid.byteLength + clearance.byteLength,
   }

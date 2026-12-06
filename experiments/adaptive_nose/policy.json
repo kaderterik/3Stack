@@ -1,0 +1,13 @@
+{
+  "minimum_confidence": 0.4,
+  "minimum_step": 0.0018,
+  "maximum_step": 0.0075,
+  "maximum_camera_ratio": 0.65,
+  "maximum_view_ratio": 0.85,
+  "minimum_curvature_gain": 0.00105,
+  "maximum_raw_degradation": 0.0016,
+  "maximum_nasal_landmark_degradation": 0.006,
+  "minimum_region_rows": 4,
+  "minimum_oblique_yaw": 27.0,
+  "maximum_frontal_yaw": 15.0
+}

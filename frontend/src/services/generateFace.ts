@@ -1,21 +1,10 @@
 import { Mesh, MeshStandardMaterial, Scene } from 'three'
-import type { ReconstructionJob, ReconstructionRequest, ServerReconstructionJob } from '../types/reconstruction'
+import type { HeadModel, ReconstructionJob, ReconstructionRequest, ServerReconstructionJob } from '../types/reconstruction'
 import { serializeModel } from '../utils/glbExporter'
 import { relativeNoseConfig } from '../utils/relativeNoseConfig'
-import { requiredViews, requireFacePhoto, type FacePhoto } from './facePhoto'
+import { profileViews, requiredViews, requireFacePhoto, type FacePhoto } from './facePhoto'
 import { makeFlameGeometry } from './flameGeometry'
-import { fitFlameOnBackend, type FlameFit } from './flameClient'
-
-async function buildFlameHead(fit: FlameFit, photos: readonly FacePhoto[], signal: AbortSignal) {
-  const { bakeFlameTexture } = await import('./flameTexture')
-  const { positions, landmarks, triangles } = fit
-  const { geometry, mouthRange } = makeFlameGeometry(new Float32Array(positions.flat()), new Uint32Array(triangles))
-  try {
-    return { ...await bakeFlameTexture(geometry, mouthRange, fit, photos, signal), landmarks }
-  } finally {
-    geometry.dispose()
-  }
-}
+import { fitFlameOnBackend, hasEditingGeometry, type FlameFit } from './flameClient'
 
 export async function generateFace(
   { id, input }: ReconstructionRequest,
@@ -59,47 +48,93 @@ export async function generateFace(
     }
   }
 
+  const profileWarnings: string[] = []
+  for (const [index, view] of profileViews.entries()) {
+    const file = input.optional[view]
+    if (!file) continue
+    try {
+      const profile = await requireFacePhoto(file, view, signal)
+      if (Math.sign(profile.yaw) !== Math.sign(photos[index + 1].yaw)) {
+        throw new Error(`${index === 0 ? 'Sağ' : 'Sol'} Profil (90°): Fotoğraf aynı taraftaki 45° çekimle uyuşmuyor.`)
+      }
+      photos.push(profile)
+    } catch (error) {
+      signal.throwIfAborted()
+      profileWarnings.push(error instanceof Error ? error.message : 'Profil fotoğrafı okunamadı.')
+    }
+  }
+
   await update(68, { activeStage: 'face', faceStatus: 'processing' })
   const fit = await fitFlameOnBackend(photos, signal)
   await update(80, { activeStage: 'texture', faceStatus: 'completed', matchedLandmarks: fit.landmarks.length })
-  const { geometry, landmarks, texture, textureCoverage } = await buildFlameHead(fit, photos, signal)
-  const material = new MeshStandardMaterial({ map: texture, roughness: 0.80 })
+  const model = await exportFlameHead(fit, photos, id, signal)
+  signal.addEventListener('abort', () => URL.revokeObjectURL(model.url), { once: true })
+  return {
+    ...job,
+    status: 'completed',
+    progress: 100,
+    elapsedSeconds: elapsed(),
+    matchedLandmarks: fit.landmarks.length,
+    faceStatus: 'completed',
+    model,
+    profileWarnings,
+    flameDraft: hasEditingGeometry(fit) ? { fit, photos } : undefined,
+  }
+}
+
+export async function exportFlameHead(fit: FlameFit, photos: readonly FacePhoto[], id: string, signal: AbortSignal, personalCorrection = false): Promise<HeadModel> {
+  const { bakeFlameTexture } = await import('./flameTexture')
+  const { positions, landmarks, triangles } = fit
+  const base = makeFlameGeometry(new Float32Array(positions.flat()), new Uint32Array(triangles))
+  let surface: Awaited<ReturnType<typeof bakeFlameTexture>> | undefined
+  let material: MeshStandardMaterial | undefined
+  let disposeHair: (() => void) | undefined
   try {
-    await update(90, { faceStatus: 'completed', matchedLandmarks: landmarks.length })
+    surface = await bakeFlameTexture(base.geometry, base.mouthRange, fit, photos, signal)
+    const { geometry, texture, textureCoverage } = surface
+    material = new MeshStandardMaterial({ map: texture, roughness: 0.80 })
     const mesh = new Mesh(geometry, material)
     mesh.name = 'Head'
     mesh.userData = {
       source: 'FLAME 2023 Open, Max Planck Institute for Intelligent Systems',
       license: 'https://flame.is.tue.mpg.de/modellicense.html',
       adaptation: 'Shared head shape fitted by PyTorch with per-image expression and perspective cameras, textured by 3Stack',
+      personalNoseCorrection: personalCorrection,
       reconstruction: fit.metrics,
       textureCoverage,
     }
     const scene = new Scene()
     scene.add(mesh)
+    let hairStatus: HeadModel['hairStatus']
+    if (import.meta.env.VITE_EXPERIMENTAL_HAIR_PRESETS === 'true') {
+      try {
+        const { addPresetHair } = await import('./hair/presets')
+        const hair = await addPresetHair(scene, fit, base.geometry, photos, signal)
+        hairStatus = hair.status
+        disposeHair = hair.dispose
+      } catch {
+        signal.throwIfAborted()
+        hairStatus = 'estimation-failed'
+      }
+      mesh.userData.hairStatus = hairStatus
+    }
     const blob = await serializeModel(scene)
     signal.throwIfAborted()
     const url = URL.createObjectURL(blob)
-    signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true })
     return {
-      ...job,
-      status: 'completed',
-      progress: 100,
-      elapsedSeconds: elapsed(),
-      matchedLandmarks: landmarks.length,
-      faceStatus: 'completed',
-      model: {
-        url,
-        landmarks,
-        coverage: 'estimated-head',
-        engine: 'flame',
-        resolution: 'FLAME 2023 Open · 3072 px UV',
-        simulation: { modelId: id, coordinates: { up: '+Y', forward: '+Z' }, deformation: relativeNoseConfig(landmarks, fit.sourceIndices) },
-      },
+      url,
+      landmarks,
+      coverage: 'estimated-head',
+      hairStatus,
+      engine: 'flame',
+      resolution: 'FLAME 2023 Open · 3072 px UV',
+      simulation: { modelId: id, coordinates: { up: '+Y', forward: '+Z' }, deformation: relativeNoseConfig(landmarks, fit.sourceIndices) },
     }
   } finally {
-    material.dispose()
-    texture.dispose()
-    geometry.dispose()
+    disposeHair?.()
+    material?.dispose()
+    surface?.texture.dispose()
+    surface?.geometry.dispose()
+    base.geometry.dispose()
   }
 }

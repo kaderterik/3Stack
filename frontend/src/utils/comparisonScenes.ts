@@ -1,13 +1,12 @@
 import {
-  BufferAttribute, BufferGeometry, Color, DirectionalLight, GridHelper, Group, HemisphereLight,
-  LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshStandardMaterial, Scene, Vector3,
-  type Material, type Object3D,
+  BufferGeometry, DirectionalLight, GridHelper, Group, HemisphereLight,
+  Matrix4, Mesh, Scene, type Object3D,
 } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { createMorphAdapter } from '../adapters/deformationAdapter'
 import { createRelativeNoseAdapter } from '../adapters/relativeNoseAdapter'
 import { getHeadFrame, headOrientation } from '../components/three/headFraming'
-import type { ComparisonAlignment, ComparisonMeasurements, SurfaceDifference } from '../types/comparison'
+import type { ComparisonAlignment } from '../types/comparison'
 import type { ComparisonData } from '../types/simulation'
 import { appliedChanges } from './appliedChanges'
 
@@ -93,14 +92,12 @@ export function prepareComparisonModels(original: Object3D, edited: Object3D, da
     editedAsset,
     aligned,
     dispose() { relativeGeometry?.dispose() },
-    toDisplay: (point: readonly [number, number, number]) =>
-      new Vector3(...point).applyQuaternion(orientation).add(frame.center).multiplyScalar(frame.scale),
   }
 }
 
 export type PreparedComparison = ReturnType<typeof prepareComparisonModels>
 
-export function createComparisonStage(model: Object3D, withGrid = true) {
+export function createComparisonStage(model: Object3D) {
   const scene = new Scene()
   const fill = new HemisphereLight('#e3edff', '#66534d', 1.32)
   const key = new DirectionalLight('#ffede3', 2.05)
@@ -109,92 +106,17 @@ export function createComparisonStage(model: Object3D, withGrid = true) {
   rim.position.set(3, 1, -4)
   scene.add(model, fill, key, rim)
 
-  const grid = withGrid ? new GridHelper(22, 28, '#566177', '#4c566b') : undefined
-  if (grid) {
-    grid.position.y = -1.56
-    grid.material.transparent = true
-    grid.material.opacity = 0.58
-    scene.add(grid)
-  }
+  const grid = new GridHelper(22, 28, '#566177', '#4c566b')
+  grid.position.y = -1.56
+  grid.material.transparent = true
+  grid.material.opacity = 0.58
+  scene.add(grid)
 
   return {
     scene,
     dispose() {
-      grid?.geometry.dispose()
-      grid?.material.dispose()
-    },
-  }
-}
-
-export function createOverlayStage(model: Object3D) {
-  const instance = clone(model)
-  const materials: Material[] = []
-  instance.traverse((node) => {
-    if (!(node instanceof Mesh)) return
-    const makeTransparent = (source: Material) => {
-      const material = source.clone()
-      material.transparent = true
-      material.depthWrite = false
-      materials.push(material)
-      return material
-    }
-    node.material = Array.isArray(node.material) ? node.material.map(makeTransparent) : makeTransparent(node.material)
-  })
-  const stage = createComparisonStage(instance, false)
-  return {
-    ...stage,
-    setOpacity(value: number) { materials.forEach((material) => { material.opacity = value }) },
-    dispose() { stage.dispose(); materials.forEach((material) => material.dispose()) },
-  }
-}
-
-export function createDifferenceStage(model: Object3D, difference?: SurfaceDifference) {
-  if (!difference?.verified || !difference.meshes.length) return null
-  const instance = clone(model)
-  const mappings = difference.meshes.map(({ mesh, values }) => {
-    const targets = instance.getObjectsByProperty('name', mesh).filter((node): node is Mesh => node instanceof Mesh)
-    return { target: targets.length === 1 ? targets[0] : undefined, values }
-  })
-  if (new Set(mappings.map(({ target }) => target)).size !== mappings.length
-    || mappings.some(({ target, values }) => !target || values.length !== target.geometry.attributes.position?.count || !values.every(Number.isFinite))) return null
-
-  let range = 0
-  for (const { values } of mappings) for (const value of values) range = Math.max(range, Math.abs(value))
-  const negative = new Color('#2972e9')
-  const neutral = new Color('#b9c2d0')
-  const positive = new Color('#ee584d')
-  const neutralMaterial = new MeshStandardMaterial({ color: neutral, roughness: 0.86 })
-  const mappedMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.86 })
-  const geometries: BufferGeometry[] = []
-  const distances = new Map(mappings.map(({ target, values }) => [target, values]))
-  instance.traverse((node) => {
-    if (!(node instanceof Mesh)) return
-    const values = distances.get(node)
-    if (!values) {
-      node.material = neutralMaterial
-      return
-    }
-    const geometry = node.geometry.clone()
-    const colors = new Float32Array(values.length * 3)
-    const color = new Color()
-    values.forEach((value, index) => {
-      color.copy(neutral).lerp(value < 0 ? negative : positive, range ? Math.abs(value) / range : 0)
-      color.toArray(colors, index * 3)
-    })
-    geometry.setAttribute('color', new BufferAttribute(colors, 3))
-    node.geometry = geometry
-    node.material = mappedMaterial
-    geometries.push(geometry)
-  })
-  const stage = createComparisonStage(instance)
-  return {
-    ...stage,
-    range,
-    dispose() {
-      stage.dispose()
-      geometries.forEach((geometry) => geometry.dispose())
-      neutralMaterial.dispose()
-      mappedMaterial.dispose()
+      grid.geometry.dispose()
+      grid.material.dispose()
     },
   }
 }
@@ -203,20 +125,4 @@ export function calibratedScale(data: ComparisonData) {
   if (data.editKind === 'relative') return undefined
   const scale = data.originalModel.simulation?.deformation?.millimetersPerUnit ?? data.configuration?.millimetersPerUnit
   return scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : undefined
-}
-
-export function validMeasurements(measurements: ComparisonMeasurements | undefined, scale?: number) {
-  if (!measurements?.verified || !scale) return []
-  return measurements.lines.filter(({ start, end }) =>
-    start.length === 3 && end.length === 3 && start.every(Number.isFinite) && end.every(Number.isFinite))
-}
-
-export function createMeasurementLines(models: PreparedComparison, measurements: ReturnType<typeof validMeasurements>, view: 'before' | 'after') {
-  const points = measurements.filter((line) => !line.view || line.view === view)
-    .flatMap(({ start, end }) => [models.toDisplay(start), models.toDisplay(end)])
-  const geometry = new BufferGeometry().setFromPoints(points)
-  const material = new LineBasicMaterial({ color: '#5fefd4', depthTest: false })
-  const mesh = new LineSegments(geometry, material)
-  mesh.renderOrder = 10
-  return { mesh, dispose() { mesh.removeFromParent(); geometry.dispose(); material.dispose() } }
 }

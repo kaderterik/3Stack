@@ -21,6 +21,7 @@ export async function buildHairAvatar(files: File[], signal: AbortSignal) {
   const { geometry, mouthRange } = makeFlameGeometry(new Float32Array(fit.positions.flat()), new Uint32Array(fit.triangles))
   try {
     const result = await reconstructAvatarHair(fit, geometry, photos, signal)
+    if (!result) throw new Error('En az iki fotoğrafta yeterli görünür saç bulunamadı.')
     try {
       const surface = await bakeFlameTexture(geometry, mouthRange, fit, photos, signal)
       const skin = new Mesh(surface.geometry, new MeshStandardMaterial({ map: surface.texture, roughness: 0.80 }))

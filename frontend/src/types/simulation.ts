@@ -1,4 +1,4 @@
-import type { RequiredView } from './photo'
+import type { PhotoView } from './photo'
 import type { FaceLandmark, HeadModel } from './reconstruction'
 import type { ComparisonArtifacts } from './comparison'
 
@@ -41,7 +41,7 @@ export type SimulationSession = {
   id: string
   patientId: string
   originalModel: HeadModel
-  photos: Partial<Record<RequiredView, File>>
+  photos: Partial<Record<PhotoView, File>>
   demo?: boolean
 }
 

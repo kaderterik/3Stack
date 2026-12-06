@@ -6,7 +6,6 @@ import { ComparisonToolbar } from '../components/comparison/ComparisonToolbar'
 import { ComparisonViewport } from '../components/comparison/ComparisonViewport'
 import type { ComparisonCanvasState } from '../components/comparison/ComparisonCanvas'
 import { ChangeSummary } from '../components/comparison/ChangeSummary'
-import { DifferenceMapView } from '../components/comparison/DifferenceMapView'
 import { ExportPanel } from '../components/comparison/ExportPanel'
 import { Header } from '../components/layout/Header'
 import { usePatientSession } from '../context/PatientSessionContext'
@@ -18,7 +17,6 @@ import type { ComparisonService } from '../services/comparisonService'
 import type { ComparisonMode } from '../types/comparison'
 import type { CameraAngle, ComparisonData } from '../types/simulation'
 import { canExportEditedModel } from '../utils/appliedChanges'
-import { calibratedScale } from '../utils/comparisonScenes'
 import '../styles/comparison.css'
 
 const demoModel = reconstructionDemo.intermediateModel
@@ -47,8 +45,6 @@ export default function ComparisonPage({ service }: { service?: ComparisonServic
 function ComparisonScreen({ data, service }: { data: ComparisonData; service?: ComparisonService }) {
   const [mode, setMode] = useState<ComparisonMode>('side')
   const [curtain, setCurtain] = useState(50)
-  const [opacity, setOpacity] = useState(50)
-  const [measurements, setMeasurements] = useState(false)
   const [selection, setSelection] = useState<{ angle: CameraAngle; revision: number }>({ angle: 'rightOblique', revision: 0 })
   const [manual, setManual] = useState(false)
   const [viewer, setViewer] = useState<ComparisonCanvasState>()
@@ -59,9 +55,7 @@ function ComparisonScreen({ data, service }: { data: ComparisonData; service?: C
   const onError = useCallback(() => setFailed(true), [])
   const ready = Boolean(viewer && !failed)
   const aligned = ready && Boolean(viewer?.models.aligned)
-  const hasDifference = aligned && viewer?.differenceRange !== undefined
-  const measureAvailable = aligned && Boolean(viewer?.measurements.length)
-  const effectiveMode = mode !== 'side' && (!aligned || (mode === 'difference' && !hasDifference)) ? 'side' : mode
+  const effectiveMode = aligned ? mode : 'side'
   const hasEdited = canExportEditedModel(data)
   const query = data.demo ? '?demo=1' : ''
   const simulationTo = '/simulation' + query
@@ -93,21 +87,14 @@ function ComparisonScreen({ data, service }: { data: ComparisonData; service?: C
         </div>
         <div className="compare-layout">
           <section className="panel compare-model-panel" aria-label="Öncesi ve sonrası">
-            <ComparisonToolbar
-              selected={effectiveMode} aligned={aligned} differenceAvailable={hasDifference}
-              measureAvailable={measureAvailable} showMeasurements={measureAvailable && measurements}
-              onMode={setMode} onToggle={() => setMeasurements(!measurements)}
-            />
+            <ComparisonToolbar selected={effectiveMode} aligned={aligned} onMode={setMode} />
             <div className="compare-viewport-wrap">
               <ComparisonViewport
-                data={data} artifacts={artifacts} mode={effectiveMode} curtain={curtain} opacity={opacity}
-                showMeasurements={measureAvailable && measurements} selection={selection} viewerState={viewer} error={failed}
+                data={data} artifacts={artifacts} mode={effectiveMode} curtain={curtain}
+                selection={selection} viewerState={viewer} error={failed}
                 note={note} onReady={onReady} onError={onError} onOrbit={() => setManual(true)}
-                onCurtain={setCurtain} onOpacity={setOpacity} onAngle={changeAngle}
+                onCurtain={setCurtain} onAngle={changeAngle}
               />
-              {effectiveMode === 'difference' && viewer?.differenceRange !== undefined && (
-                <DifferenceMapView range={viewer.differenceRange} scale={calibratedScale(data)} />
-              )}
             </div>
             <ComparisonCameraControls active={manual ? null : selection.angle} disabled={!ready} onAngle={changeAngle} />
           </section>

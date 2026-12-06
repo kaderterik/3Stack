@@ -20,7 +20,7 @@ import torch
 from torchvision.transforms import Normalize
 
 
-def load_network(upstream, prediction):
+def load_upstream_module(upstream):
     sys.path.insert(0, str(upstream / "src"))
     path = upstream / "src/pixel3dmm/lightning/p3dmm_network.py"
     source = ast.parse(path.read_text(), filename=str(path))
@@ -41,6 +41,11 @@ def load_network(upstream, prediction):
         return model, Normalize(config["mean"], config["std"])
 
     module.DinoWrapper._build_dino = staticmethod(build_dino)
+    return module
+
+
+def load_network(upstream, prediction):
+    module = load_upstream_module(upstream)
     cfg = OmegaConf.load(upstream / "configs/base.yaml")
     cfg.model.prediction_type = prediction
     # The published CLI feeds RGB and a mask only. The base training YAML enables

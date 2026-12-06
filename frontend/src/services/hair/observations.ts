@@ -124,8 +124,7 @@ function connectedHair(seg: FaceSegmentation, photo: FacePhoto) {
       for (let j = 0; j < size; j++) best[queue[j]] = 1
     }
   }
-  if (largest < 24) throw new Error('Saç bölgesi üç görünümden birinde güvenilir biçimde bulunamadı.')
-  return best
+  return largest >= 24 ? best : null
 }
 
 function distanceFrom(mask: Uint8Array, width: number, height: number, category: number) {
@@ -143,13 +142,16 @@ function distanceFrom(mask: Uint8Array, width: number, height: number, category:
   return out
 }
 
-function describeHair(mask: Uint8Array, seg: FaceSegmentation, photo: FacePhoto) {
+function describeHair(mask: Uint8Array, seg: FaceSegmentation, photo: FacePhoto, headDepth: Float32Array) {
   const { width, height } = seg
   const chin = photo.points[152], brow = photo.points[9], forehead = photo.points[10]
   const faceHeight = photo.faceHeight / photo.canvas.height
   const countByRow = new Uint32Array(height)
+  const leftEdge = new Int32Array(height).fill(width)
+  const rightEdge = new Int32Array(height).fill(-1)
   const samples: number[][] = [[], [], []]
   let left = 0, right = 0, clipped = 0, total = 0
+  let nape = 0
   const image = photo.canvas
   const pixels = image.getContext('2d')!.getImageData(0, 0, image.width, image.height).data
   const inside = distanceFrom(mask, width, height, 0)
@@ -157,10 +159,14 @@ function describeHair(mask: Uint8Array, seg: FaceSegmentation, photo: FacePhoto)
     if (!mask[i]) continue
     const x = i % width, y = Math.floor(i / width)
     countByRow[y]++
+    leftEdge[y] = Math.min(leftEdge[y], x)
+    rightEdge[y] = Math.max(rightEdge[y], x)
     if (x / width < brow.x) left++
     else right++
     if (x < 2 || x >= width - 2 || y < 2 || y >= height - 2) clipped++
     total++
+    if (y / height > chin.y - faceHeight * .32 && y / height < chin.y + faceHeight * .20
+      && (x / width - brow.x) * Math.sign(photo.yaw) < 0 && !Number.isFinite(headDepth[i])) nape++
     if (i % 13 === 0 && seg.confidence[1][i] >= 0.90 && inside[i] >= 5 && y / height < chin.y) {
       const p = (Math.floor((y + 0.5) * image.height / height) * image.width + Math.floor((x + 0.5) * image.width / width)) * 4
       for (let c = 0; c < 3; c++) samples[c].push(pixels[p + c])
@@ -183,6 +189,16 @@ function describeHair(mask: Uint8Array, seg: FaceSegmentation, photo: FacePhoto)
   const peak = central.reduce<(typeof central)[number] | undefined>((best, item) => !best || item[1] < best[1] ? item : best, undefined)
   const prominence = peak ? median(central.map(p => p[1])) - peak[1] : 0
   const part = peak && central.length >= 9 && prominence > 0.009 ? (peak[0] - forehead.x) / Math.max(browSpan, 0.01) : null
+  const spanPixels = faceHeight * height
+  const step = Math.max(3, Math.round(spanPixels * .045))
+  const bends = [leftEdge, rightEdge].flatMap((edge) => {
+    const changes = []
+    for (let y = Math.ceil(chin.y * height + step); y < Math.min(lower - step, height - step); y += step) {
+      const row = [edge[y - step], edge[y], edge[y + step]]
+      if (row.every(x => x > 1 && x < width - 2)) changes.push(Math.abs(row[0] + row[2] - 2 * row[1]) / spanPixels)
+    }
+    return changes
+  })
   return {
     color: samples[0].length >= 8 ? samples.map(median) : null,
     sideFractions: [left / total, right / total],
@@ -192,11 +208,13 @@ function describeHair(mask: Uint8Array, seg: FaceSegmentation, photo: FacePhoto)
     visibleHairline: hairline,
     hairlinePartProxy: part,
     maskCoverage: total / mask.length,
+    outlineBend: bends.length >= 8 ? median(bends) : null,
+    napeOutsideHead: nape / Math.max(1, spanPixels ** 2),
   }
 }
 
 export async function observeHair(photos: readonly FacePhoto[], fit: FlameFit, signal: AbortSignal) {
-  if (photos.length !== 3 || fit.views.length !== 3) throw new Error('Saç deneyi için üç hizalanmış fotoğraf gerekir.')
+  if (photos.length < 3 || photos.length !== fit.views.length) throw new Error('Saç fotoğraflarının kamera hizalaması eksik.')
   const scalp = fitScalp(fit.positions)
   const observations = []
   for (const [i, photo] of photos.entries()) {
@@ -204,11 +222,13 @@ export async function observeHair(photos: readonly FacePhoto[], fit: FlameFit, s
     const segmentation = await segmentFacePhoto(photo, signal)
     const { width, height } = segmentation
     const hair = connectedHair(segmentation, photo)
+    if (!hair) continue
     const outside = distanceFrom(hair, width, height, 1), inside = distanceFrom(hair, width, height, 0)
     const signed = Float32Array.from(inside, (d, n) => d - outside[n])
     const camera = recoverCamera(fit, photo, i, scalp.crown)
     const headDepth = rasterDepth(fit.views[i], fit.triangles, width, height)
-    observations.push({ width, height, hair, signed, camera, headDepth, description: describeHair(hair, segmentation, photo) })
+    observations.push({ index: i, width, height, hair, signed, camera, headDepth,
+      description: describeHair(hair, segmentation, photo, headDepth) })
   }
   return { scalp, observations }
 }

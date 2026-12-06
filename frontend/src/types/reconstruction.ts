@@ -1,5 +1,7 @@
 import type { ModelInput } from './photo'
 import type { ModelSimulationMetadata } from './simulation'
+import type { FacePhoto } from '../services/facePhoto'
+import type { FlameFit } from '../services/flameClient'
 
 export type ReconstructionStatus = 'idle' | 'queued' | 'processing' | 'completed' | 'failed'
 export type ReconstructionStage = 'face' | 'nose' | 'texture'
@@ -13,6 +15,7 @@ export type HeadModel = {
   url: string
   resolution?: string
   coverage?: 'estimated-head'
+  hairStatus?: 'estimated' | 'no-reliable-visible-hair' | 'geometry-rejected' | 'estimation-failed'
   engine?: ReconstructionEngine
   landmarks?: readonly FaceLandmark[]
   simulation?: ModelSimulationMetadata
@@ -32,6 +35,8 @@ export type ReconstructionJob = {
   textureProgress?: number
   model?: HeadModel
   intermediateModel?: HeadModel
+  flameDraft?: { fit: FlameFit; photos: readonly FacePhoto[] }
+  profileWarnings?: string[]
   device?: { name: string; cpu?: string; gpu?: string }
   serviceStatus?: 'active' | 'waiting' | 'unavailable'
   analysisImages?: { face?: string; nose?: string; refinement?: string }
